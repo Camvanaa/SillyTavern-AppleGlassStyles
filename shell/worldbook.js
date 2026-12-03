@@ -1,7 +1,13 @@
 // Named states are legible without an emoji font. Preserve values and restore on teardown.
-import { openMenu, closeMenu } from './menu.js?v=20261126TT16';
-import { icon } from './icons.js?v=20261126TT16';
+import { openMenu, closeMenu } from './menu.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261203TT21';
 let cleanup = null;
+/** An entry's primary keywords: ST's select2 box (desktop) or its comma-separated textarea. */
+const entryKeys = entry => {
+    const picked = [...entry.querySelectorAll('select[name="key"] option:checked')].map(o => o.textContent.trim());
+    const typed = entry.querySelector('textarea[name="key"]')?.value || '';
+    return (picked.length ? picked : typed.split(',')).map(s => s.trim()).filter(Boolean).join(', ');
+};
 export function mount() {
     unmount();
     const list = document.getElementById('world_popup_entries_list');
@@ -148,7 +154,11 @@ export function mount() {
                 summary = { button, title, status, open, actions, menu, labels };
                 summaries.set(entry, summary);
             }
-            const name = entry.querySelector('textarea[name="comment"]')?.value.trim() || '未命名条目';
+            // No memo: the keywords tell 50 such entries apart (grey), then the uid.
+            const memo = entry.querySelector('textarea[name="comment"]')?.value.trim() || '';
+            const keys = memo ? '' : entryKeys(entry);
+            const name = memo || keys || (entry.getAttribute('uid') ? `条目 #${entry.getAttribute('uid')}` : '未命名条目');
+            summary.title.classList.toggle('is-keys', !memo);
             const disabled = !!entry.querySelector('[name="entryKillSwitch"].fa-toggle-off');
             const state = disabled ? '已停用' : names[entry.querySelector('[name="entryStateSelector"]')?.value] || '';
             if (summary.title.textContent !== name) summary.title.textContent = name;

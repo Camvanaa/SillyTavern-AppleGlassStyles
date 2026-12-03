@@ -2,23 +2,27 @@
 // Header · search (opens the ⌘K command palette, P4) · segments 对话/角色/群组 ·
 // list · footer (connection, persona, settings).
 
-import { icon } from './icons.js?v=20261126TT16';
-import { openMenu } from './menu.js?v=20261126TT16';
-import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
+import { openMenu } from './menu.js?v=20261203TT21';
+import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261203TT21';
 import {
-    ctx, h, toast, guard, fmtTime, ageDays, summary, stem, thumb, charIndex, toggleDrawer, clickSt,
+    ctx, h, toast, guard, fmtTime, ageDays, summary, stem, thumb, charIndex, toggleDrawer, clickSt, toDate, fmtNum,
     openSettings, openEntry, openCharacter, openGroup, renameEntry, deleteEntry, getCurrentChatId, personaAvatar, onlineStatus, isDesktop, setInspector,
     openPalette, modKeyLabel, modCombo,
-} from './util.js?v=20261126TT16';
+} from './util.js?v=20261203TT21';
 
 const SEGMENTS = [['chats', '对话'], ['chars', '角色'], ['groups', '群组']];
 let root = null;
 let recent = [];          // last /api/chats/recent result (enriched)
 let loadSeq = 0;
 let loaded = false;
+let loadFailed = false;   // the last load failed: say so instead of “还没有对话”
+let mouseIn = false;      // a mouse is over the list (rows must not move under it)
+let pending = null;       // a refresh that arrived meanwhile, applied when the mouse leaves
 
 export function getRecent() { return recent; }
 export function isLoaded() { return loaded; }
+export function loadError() { return loadFailed; }
 
 export function mount(shell, api) {
     root = guard(h('aside', 'ag2-side ag2-glass'));
@@ -62,11 +66,22 @@ export function mount(shell, api) {
         else if (act === 'settings') openSettings(null);       // last page (default 外观)
         else if (act === 'pick-char') setSegment('chars');
         else if (act === 'import') clickSt('#character_import_button');
+        else if (act === 'retry') refresh({ hold: false });
     });
-    root.querySelector('.ag2-side-list').addEventListener('click', onListClick);
-    root.querySelector('.ag2-side-list').addEventListener('contextmenu', onListContext);
-    longPress(root.querySelector('.ag2-side-list'));
-    rowKeys(root.querySelector('.ag2-side-list'));
+    const list = root.querySelector('.ag2-side-list');
+    list.addEventListener('click', onListClick);
+    list.addEventListener('contextmenu', onListContext);
+    longPress(list);
+    rowKeys(list);
+    // A refresh 1.5s after a message re-sorts the list (the active chat moves to the top).
+    // While a mouse is over the rows that would move the row about to be clicked: hold the
+    // new order until it leaves. Touch has no hover; the list is off screen in a chat there.
+    list.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') mouseIn = true; });
+    list.addEventListener('pointerleave', e => {
+        if (e.pointerType !== 'mouse') return;
+        mouseIn = false;
+        if (pending) { const p = pending; pending = null; apply(p); }
+    });
 
     setSegment(local.get('seg', 'chats'), true);
     updateFooter();
@@ -77,6 +92,9 @@ export function unmount() {
     root = null;
     recent = [];
     loaded = false;
+    loadFailed = false;
+    mouseIn = false;
+    pending = null;
 }
 
 export function segment() {
@@ -114,9 +132,11 @@ export async function openRightMenu(buttonSel) {
 }
 
 // ---------------------------------------------------------------- data
-export async function refresh() {
+/** hold: false for refreshes the user asked for (rename, delete, retry), which must show at once. */
+export async function refresh({ hold = true } = {}) {
     if (!root) return;
     const seq = ++loadSeq;
+    let next;
     try {
         const res = await fetch('/api/chats/recent', {
             method: 'POST',
@@ -125,19 +145,30 @@ export async function refresh() {
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
-        if (seq !== loadSeq || !root) return;
-        recent = enrich(Array.isArray(data) ? data : []);
-        loaded = true;
-        render();
-        root.dispatchEvent(new CustomEvent('ag2-recent'));
+        next = { list: enrich(Array.isArray(data) ? data : []), failed: false };
     } catch (e) {
         console.warn('[AG2] recent chats failed', e);
-        loaded = true;
-        if (seq === loadSeq && root) { render(); root.dispatchEvent(new CustomEvent('ag2-recent')); }
+        next = { list: recent, failed: true };
     }
+    if (seq !== loadSeq || !root) return;
+    if (hold && loaded && mouseIn && root.dataset.segment === 'chats' && root.querySelector('.ag2-chat-row')) { pending = next; return; }
+    pending = null;
+    apply(next);
+}
+
+function apply({ list, failed }) {
+    if (!root) return;
+    recent = list;
+    loadFailed = failed;
+    loaded = true;
+    render();
+    root.dispatchEvent(new CustomEvent('ag2-recent'));
 }
 
 const DEFAULT_NAME = /^.+ - \d{4}-\d{1,2}-\d{1,2}\s*@\d{1,2}h\s*\d{1,2}m\s*\d{1,2}s(\s*\d+ms)?$/;
+const ST_EMPTY = new Set(['[The chat is empty]', '[The message is empty]']);
+/** Newest first by last message. ST sends ISO dates, humanized dates or an mtime number. */
+export const byLastMes = (a, b) => (toDate(b.last_mes)?.getTime() || 0) - (toDate(a.last_mes)?.getTime() || 0);
 
 function enrich(list) {
     const c = ctx();
@@ -163,7 +194,9 @@ function enrich(list) {
             if (/^branch\s*#|分支/i.test(s)) e.prefix = '分支';
             else if (!DEFAULT_NAME.test(s) && !/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) e.prefix = e.name && s.startsWith(e.name + ' - ') ? s.slice(e.name.length + 3) : s;
         }
-        e.text = summary(e.mes);
+        // ST sends English placeholders for an empty chat / a message without text: the row
+        // shows its own “空对话” / “N 条消息” instead.
+        e.text = ST_EMPTY.has(String(e.mes ?? '').trim()) ? '' : summary(e.mes);
         e.pinned = isPinned(e);
         out.push(e);
     }
@@ -241,8 +274,8 @@ function chatRow(e) {
     top.append(t);
     body.append(top);
     const sub = h('span', 'ag2-row-sub');
-    if (e.prefix) sub.append(h('span', 'ag2-row-prefix', e.prefix + ' · '));
-    sub.append(e.text || (e.chat_items ? `${e.chat_items} 条消息` : '空对话'));
+    if (e.prefix) sub.append(h('span', 'ag2-row-prefix', e.prefix), h('span', 'ag2-row-dot', ' · '));
+    sub.append(e.text || (e.chat_items ? `${fmtNum(e.chat_items)} 条消息` : '空对话'));
     body.append(sub);
     b.append(body);
     if (isActive(e)) b.setAttribute('aria-current', 'true');
@@ -251,6 +284,13 @@ function chatRow(e) {
 
 function renderChats(frag) {
     if (!loaded) { frag.append(h('div', 'ag2-empty-note', '正在载入…')); return; }
+    if (!recent.length && loadFailed) {
+        const empty = h('div', 'ag2-empty');
+        empty.innerHTML = `${icon('messages-square', 28)}<div class="ag2-empty-title">无法载入对话</div>
+            <div class="ag2-empty-actions"><button type="button" class="ag2-btn" data-act="retry">重试</button></div>`;
+        frag.append(empty);
+        return;
+    }
     if (!recent.length) {
         const empty = h('div', 'ag2-empty');
         empty.innerHTML = `${icon('messages-square', 28)}<div class="ag2-empty-title">还没有对话</div>
@@ -258,8 +298,7 @@ function renderChats(frag) {
         frag.append(empty);
         return;
     }
-    const byTime = (a, b) => (Date.parse(b.last_mes) || 0) - (Date.parse(a.last_mes) || 0);
-    const pinned = recent.filter(e => e.pinned).sort(byTime);
+    const pinned = recent.filter(e => e.pinned).sort(byLastMes);
     const rest = recent.filter(e => !e.pinned);
     const recentRows = rest.filter(e => ageDays(e.last_mes) < 7);
     const older = rest.filter(e => ageDays(e.last_mes) >= 7);
@@ -289,6 +328,7 @@ function entityRow(kind, id, name, sub, avatar, fav, active) {
 
 function renderChars(frag) {
     const c = ctx();
+    const tagName = new Map((c.tags || []).map(t => [t.id, t.name]));
     const list = c.characters.map((ch, id) => ({ ch, id, name: ch.name, fav: isFav(ch) }))
         .sort((a, b) => (b.fav - a.fav) || byName(a, b));
     if (!list.length) { frag.append(h('div', 'ag2-empty-note', '还没有角色')); return; }
@@ -300,7 +340,7 @@ function renderChars(frag) {
         const img = h('img', 'ag2-av ag2-av-36'); img.alt = ''; img.loading = 'lazy'; img.draggable = false; img.src = thumb('avatar', x.ch.avatar);
         const active = !c.groupId && String(c.characterId) === String(x.id);
         // Secondary line: the character's tags (descriptions are prompt text, often macros).
-        const tagNames = (c.tagMap?.[x.ch.avatar] || []).map(id => c.tags?.find(t => t.id === id)?.name).filter(Boolean).join(' · ');
+        const tagNames = (c.tagMap?.[x.ch.avatar] || []).map(id => tagName.get(id)).filter(Boolean).join(' · ');
         frag.append(entityRow('char', x.id, x.name, tagNames, img, x.fav, active));
     }
 }
@@ -405,7 +445,7 @@ async function rename(e) {
     try {
         await renameEntry(e, next);
         renamePin(e, next + '.jsonl');
-        await refresh();
+        await refresh({ hold: false });
     } catch (err) {
         console.error('[AG2] rename failed', err);
         toast('error', '重命名失败');
@@ -421,7 +461,7 @@ async function remove(e) {
     try {
         await deleteEntry(e);
         if (e.pinned) setPinned(e, false);
-        await refresh();
+        await refresh({ hold: false });
     } catch (err) {
         console.error('[AG2] delete failed', err);
         toast('error', '删除失败');

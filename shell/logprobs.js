@@ -1,5 +1,5 @@
 // Enhance only ST's disabled-feature empty state; leave live token output untouched.
-import { openSettings } from './util.js?v=20261126TT16';
+import { openSettings } from './util.js?v=20261203TT21';
 
 let cleanup = null;
 export function mount() {

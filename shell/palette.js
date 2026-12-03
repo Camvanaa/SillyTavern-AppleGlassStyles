@@ -10,18 +10,18 @@
 // Matching: substring first (prefix / word start rank higher), then in-order subsequence;
 // matched characters are bold + underlined. Every action goes through ST's own entry points.
 
-import { icon } from './icons.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
 import { world_names, selected_world_info, METADATA_KEY } from '../../../../world-info.js';
 import {
     ctx, h, guard, toast, thumb, fmtTime, summary, stem, clickSt, openEntry, openCharacter, openGroup,
     openSettings, loadSettings, setInspector, isInspectorOpen, isDesktop, modKeyLabel, modCombo, getShellApi,
     flag,
-} from './util.js?v=20261126TT16';
-import { setAppearance } from './store.js?v=20261126TT16';
+} from './util.js?v=20261203TT21';
+import { setAppearance } from './store.js?v=20261203TT21';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261126TT16';
-import { getRecent, openRightMenu } from './sidebar.js?v=20261126TT16';
-import { closeMenu } from './menu.js?v=20261126TT16';
+export { SHELL } from './util.js?v=20261203TT21';
+import { getRecent, openRightMenu } from './sidebar.js?v=20261203TT21';
+import { closeMenu } from './menu.js?v=20261203TT21';
 import { fixToastrForDialogs } from '../../../../../scripts/popup.js';
 
 const GROUPS = {
@@ -107,7 +107,9 @@ export function fuzzy(text, q) {
 }
 
 function mark(text, idx) {
-    if (!idx?.length) return esc(text);
+    // idx index the lower-cased text; when lower-casing changes the length (“İ”) they don't
+    // line up with the original, so no highlight rather than a wrong one
+    if (!idx?.length || String(text).toLowerCase().length !== String(text).length) return esc(text);
     const s = new Set(idx);
     let out = '';
     let open = false;
@@ -366,16 +368,16 @@ async function refresh() {
     const raw = input.value.trim();
     const q = raw.toLowerCase();
     const res = collect(q);
-    render(order(res, q), q);
     // settings items: the settings window's index (search.js), loaded/built on demand
-    if (!q || q.startsWith('/')) return;
+    const withSettings = !!q && !q.startsWith('/');
+    render(order(res, q), q, withSettings);
+    if (!withSettings) return;
+    let rows = [];
     try {
         const m = await loadSettings();
-        if (!m) return;
-        const hits = await m.searchItems(raw, 14, { fresh: freshIndex });
-        freshIndex = false;
-        if (my !== seq || !dlg?.open) return;
-        const rows = hits.filter(r => r.kind === 'item').map(r => {
+        const hits = m ? await m.searchItems(raw, 14, { fresh: freshIndex }) : [];
+        if (m) freshIndex = false;
+        rows = hits.filter(r => r.kind === 'item').map(r => {
             const p = m.pageMeta(r.page);
             const f = fuzzy(r.label, q);
             return {
@@ -385,19 +387,20 @@ async function refresh() {
                 run: () => m.revealItem(r), // window on desktop, sheet on phones (§5.9)
             };
         });
-        if (!rows.length) return;
-        res.set = rows;
-        const keep = items[sel];
-        // The late settings group is re-sorted with all existing rows. Always reset the
-        // active descendant to the first rendered result so it cannot point at a row whose
-        // index moved when settings arrived (e.g. “温度”: setting first, action second).
-        render(order(res, q), q);
     } catch (e) {
         console.warn('[AG2] palette: settings index failed', e);
     }
+    if (my !== seq || !dlg?.open) return;
+    if (!rows.length && items.length) return; // nothing to add; the rows on screen stay
+    // The late settings group is re-sorted with all existing rows. Always reset the
+    // active descendant to the first rendered result so it cannot point at a row whose
+    // index moved when settings arrived (e.g. “温度”: setting first, action second).
+    // Once settings.js is loaded (warmed when the palette opens) this runs before paint.
+    if (rows.length) res.set = rows;
+    render(order(res, q), q);
 }
 
-function render(groups, q) {
+function render(groups, q, searching = false) {
     items = [];
     let html = '';
     for (const { g, rows } of groups) {
@@ -406,13 +409,13 @@ function render(groups, q) {
             const i = items.length;
             items.push(it);
             html += `<div class="ag2-pal-row" role="option" id="ag2-pal-o${i}" data-i="${i}" aria-selected="false">
-                ${it.lead || ''}<span class="ag2-pal-txt"><span class="ag2-pal-title">${mark(it.title, it.idx)}</span>${it.sub ? `<span class="ag2-pal-sub">${esc(it.sub)}</span>` : ''}</span>
+                ${it.lead || ''}<span class="ag2-pal-txt"><span class="ag2-pal-title" title="${esc(it.title)}">${mark(it.title, it.idx)}</span>${it.sub ? `<span class="ag2-pal-sub">${esc(it.sub)}</span>` : ''}</span>
                 ${it.hint ? `<span class="ag2-pal-hint">${it.hint.startsWith('<') ? it.hint : `<kbd>${esc(it.hint)}</kbd>`}</span>` : ''}
                 <span class="ag2-pal-enter" aria-hidden="true">${icon('corner-down-left', 13)}</span>
             </div>`;
         }
     }
-    if (!items.length) html = `<div class="ag2-pal-empty">${q ? '没有找到结果' : '还没有对话'}</div>`;
+    if (!items.length) html = `<div class="ag2-pal-empty">${!q ? '还没有对话' : searching ? '正在搜索…' : '没有找到结果'}</div>`;
     list.innerHTML = html;
     select(0, true);
 }
@@ -465,6 +468,9 @@ export function open({ query = '' } = {}) {
     startToastLayer();
     input.focus();
     refresh();
+    // Load the settings search modules now (no index build): the first query's settings
+    // hits then land in the same frame instead of re-sorting the rows a moment later.
+    loadSettings().then(m => m?.searchItems('', 1)).catch(() => {});
     return true;
 }
 

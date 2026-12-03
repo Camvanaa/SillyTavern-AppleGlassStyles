@@ -1,6 +1,6 @@
 // Phone message actions use the shared labelled menu. Original buttons stay in place:
 // extensions and ST keep receiving their own delegated click events.
-import { openMenu, closeMenu } from './menu.js?v=20261126TT16';
+import { openMenu, closeMenu } from './menu.js?v=20261203TT21';
 
 let cleanup = null;
 const icons = [

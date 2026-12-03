@@ -1,5 +1,6 @@
 // Apple Glass 2 shell — state storage (DESIGN §9.1 “状态存储”).
-//   localStorage `ag2.*`            per device: sidebar collapsed, sidebar segment, inspector, phone page
+//   localStorage `ag2.*`            per device: sidebar collapsed, sidebar segment, inspector, phone page,
+//                                   welcome card count (room held while the list loads)
 //   extension_settings.appleGlass2  per account: pins, accent, scheme, reading size/width, meta display
 // Never touches ST's NavLockOn / NavOpened / LNavLockOn keys.
 
@@ -69,27 +70,50 @@ export function appearance() {
     };
 }
 
-// 自动 follows the system; the listener lives for the page and only acts while the
-// shell owns <body> (data-ag2-accent is present exactly then).
-let lightMq = null;
-function systemLight() {
-    if (!lightMq) {
-        lightMq = window.matchMedia('(prefers-color-scheme: light)');
-        lightMq.addEventListener?.('change', () => {
-            if (document.body.dataset.ag2Accent && appearance().scheme === 'auto') applyAppearance();
-        });
+// System preferences the shell follows: 自动 (light/dark), and reduce transparency /
+// increase contrast (→ opaque materials, as with 毛玻璃 off). The listeners live for the
+// page and only act while the shell owns <body> (data-ag2-accent is present exactly then).
+const mq = {};
+function media(query) {
+    if (!mq[query]) {
+        mq[query] = window.matchMedia(query);
+        mq[query].addEventListener?.('change', () => { if (document.body.dataset.ag2Accent) applyAppearance(); });
     }
-    return lightMq.matches;
+    return mq[query].matches;
 }
+const systemLight = () => media('(prefers-color-scheme: light)');
+/** OS asks for less transparency or more contrast: materials go opaque (body[data-ag2-solid]). */
+export const systemSolid = () => media('(prefers-reduced-transparency: reduce)') || media('(prefers-contrast: more)');
+
+// Status bar / browser chrome colour (Android Chrome, installed PWA): ST writes the
+// theme's translucent blur tint; the shell writes the opaque top colour of its scheme.
+const THEME_COLOR = { dark: '#18181d', light: '#fafafc' };
+const themeMeta = () => document.querySelector('meta[name="theme-color"]');
+
+// Dark ⇄ light crossfades (a full-page brightness jump is harsh); never under reduced motion.
+function canFade() {
+    return typeof document.startViewTransition === 'function' && document.visibilityState === 'visible'
+        && !document.body.classList.contains('reduced-motion') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+const setData = (b, k, v) => { if (b.dataset[k] !== v) b.dataset[k] = v; };
+const setVar = (b, k, v) => { if (b.style.getPropertyValue(k) !== v) b.style.setProperty(k, v); };
 
 export function applyAppearance() {
     const a = appearance();
     const b = document.body;
-    b.dataset.ag2Accent = a.accent;
-    b.dataset.ag2Meta = a.meta;
-    b.dataset.ag2Scheme = a.scheme === 'light' || (a.scheme === 'auto' && systemLight()) ? 'light' : 'dark';
-    b.style.setProperty('--ag2-read-size', a.readSize + 'px');
-    b.style.setProperty('--ag2-read-width', a.readWidth + 'px');
+    setData(b, 'ag2Accent', a.accent);
+    setData(b, 'ag2Meta', a.meta);
+    const scheme = a.scheme === 'light' || (a.scheme === 'auto' && systemLight()) ? 'light' : 'dark';
+    const prev = b.dataset.ag2Scheme;
+    if (prev && prev !== scheme && canFade()) {
+        try { document.startViewTransition(() => setData(b, 'ag2Scheme', scheme)); } catch { setData(b, 'ag2Scheme', scheme); }
+    } else setData(b, 'ag2Scheme', scheme);
+    if (systemSolid()) setData(b, 'ag2Solid', ''); else if ('ag2Solid' in b.dataset) delete b.dataset.ag2Solid;
+    const meta = themeMeta();
+    if (meta && meta.content !== THEME_COLOR[scheme]) meta.content = THEME_COLOR[scheme];
+    setVar(b, '--ag2-read-size', a.readSize + 'px');
+    setVar(b, '--ag2-read-width', a.readWidth + 'px');
     return a;
 }
 
@@ -98,9 +122,13 @@ export function clearAppearance() {
     delete b.dataset.ag2Accent;
     delete b.dataset.ag2Meta;
     delete b.dataset.ag2Scheme;
+    delete b.dataset.ag2Solid;
     delete b.dataset.ag2Set;
     b.style.removeProperty('--ag2-read-size');
     b.style.removeProperty('--ag2-read-width');
+    // back to what ST writes for the theme now in use
+    const meta = themeMeta(), tint = ctx().powerUserSettings?.blur_tint_color;
+    if (meta && tint) meta.content = tint;
 }
 
 export function setAppearance(key, value) {

@@ -14,14 +14,14 @@
 // keyboard's top edge.
 // State: localStorage ag2.phPage = list | chat (per device, §9.1).
 
-import { icon } from './icons.js?v=20261126TT16';
-import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261126TT16';
-import { local } from './store.js?v=20261126TT16';
-import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
+import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261203TT21';
+import { local } from './store.js?v=20261203TT21';
+import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261203TT21';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261126TT16';
-import { chatMenuItems } from './chrome.js?v=20261126TT16';
-import { segment, setSegment } from './sidebar.js?v=20261126TT16';
+export { SHELL } from './util.js?v=20261203TT21';
+import { chatMenuItems } from './chrome.js?v=20261203TT21';
+import { segment, setSegment } from './sidebar.js?v=20261203TT21';
 
 const TABS = [['chats', '对话', 'messages-square'], ['chars', '角色', 'users'], ['wi', '世界书', 'book-open'], ['settings', '设置', 'settings']];
 const SEG_TITLE = { chats: '对话', chars: '角色', groups: '群组' };
@@ -66,7 +66,9 @@ export function mount(shell) {
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-expanded', 'false');
     more.title = '更多';
-    setMoreIcon(more, 'ellipsis', '更多');
+    setMoreIcon(more, 'ellipsis', '更多', false);
+    more.addEventListener('animationend', endSwap);
+    more.addEventListener('animationcancel', endSwap);
     // ⋯ opens the chat menu; while it is open the same button is × and closes it (R3a task 1).
     more.addEventListener('click', () => {
         if (isMenuOpen() && moreMenuOwner === more) { closeMenu(); return; }
@@ -237,11 +239,20 @@ async function showInspector(seg) {
 let moreMenuOwner = null;
 
 /** Swaps the ⋯ button's glyph/label; the icon fades+rotates in via CSS (§5.9, --ag2-dur). */
-function setMoreIcon(btn, name, label) {
+function setMoreIcon(btn, name, label, swap = true) {
     if (!btn) return;
     btn.innerHTML = icon(name, name === 'x' ? 18 : 20);
     btn.setAttribute('aria-label', label);
     btn.title = label;
+    // The glyph turns in only for the ⋯ ⇄ × swap on a visible button, keyed on a class that
+    // clears itself (endSwap). A rule on the bare svg replayed on every list → chat push, when
+    // the button goes from display:none to shown.
+    if (swap && btn.getClientRects().length) btn.classList.add('ag2-swap');
+    else btn.classList.remove('ag2-swap');
+}
+
+function endSwap(e) {
+    e.currentTarget.classList.remove('ag2-swap');
 }
 
 function moreMenu(anchor) {

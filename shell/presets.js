@@ -1,5 +1,5 @@
 // Compact phone preset actions; dispatch to the existing controls without moving them.
-import { openMenu, closeMenu } from './menu.js?v=20261126TT16';
+import { openMenu, closeMenu } from './menu.js?v=20261203TT21';
 
 let cleanup = null;
 export function mount() {

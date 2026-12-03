@@ -11,8 +11,8 @@
 // Never fires while an IME is composing, on auto-repeat of the palette key, or on top of an
 // ST popup. One window-capture listener, added on enable and removed on teardown.
 
-import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag } from './util.js?v=20261126TT16';
-import { isMenuOpen } from './menu.js?v=20261126TT16';
+import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag, instantly } from './util.js?v=20261203TT21';
+import { isMenuOpen } from './menu.js?v=20261203TT21';
 
 let mounted = false;
 
@@ -68,7 +68,8 @@ function onKey(e) {
         const collapse = !flag.has('ag2-side-collapsed');
         // keep the user's focus (typing in the input box); only focus that would vanish moves
         const inSide = !!document.activeElement?.closest?.('#ag2-sidebar');
-        getShellApi()?.setCollapsed(collapse, { focus: collapse && inSide });
+        // a keyboard action lands at once (no slide), as the palette does
+        instantly(() => getShellApi()?.setCollapsed(collapse, { focus: collapse && inSide }));
     } else if (is(e, '.', 'Period')) {
         if (!isDesktop()) return;
         e.preventDefault();
@@ -80,10 +81,10 @@ function onKey(e) {
 
 async function toggleInspector(want) {
     const panel = document.getElementById(INSP_ID);
-    const open = flag.has('ag2-insp-open');
+    const open = flag.has('ag2-insp-open') && !flag.has('ag2-insp-closing');
     if (want === undefined) want = !open;
     const hadFocus = !!panel?.contains(document.activeElement);
-    await setInspector(want);
+    await instantly(() => setInspector(want)); // keyboard (⌘. / Esc): no slide
     // focus inside the closed panel would fall to <body>: hand it to the toggle button
     if (!want && hadFocus) document.querySelector('#ag2-tools [data-act="insp"]')?.focus({ preventScroll: true });
 }

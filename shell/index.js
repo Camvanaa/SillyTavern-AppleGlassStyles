@@ -7,27 +7,27 @@
 // class and listener it added and reloads the current chat.
 // Any exception during enable → automatic teardown + one toastr.
 
-export const BUILD = '20261126TT16';
+export const BUILD = '20261203TT21';
 
-import { local, importStPinsOnce, applyAppearance, clearAppearance } from './store.js?v=20261126TT16';
-import { ctx, h, toggleDrawer, SET_PANELS, settingsModule, openSettings, isDesktop, INSP_ID, inspectorModule, loadInspector, setInspector, setShellApi, paletteModule, PHONE_MQ, loadPhone, phoneModule, isFloatingOpen, closeOtherFloating, paintOneRange, paintRanges, flag } from './util.js?v=20261126TT16';
-import { closeMenu } from './menu.js?v=20261126TT16';
-import * as sidebar from './sidebar.js?v=20261126TT16';
-import * as chrome from './chrome.js?v=20261126TT16';
-import * as reading from './reading.js?v=20261126TT16';
-import * as composer from './composer.js?v=20261126TT16';
-import * as keys from './keys.js?v=20261126TT16';
-import * as prompt from './prompt.js?v=20261126TT16';
-import * as presets from './presets.js?v=20261126TT16';
-import * as logprobs from './logprobs.js?v=20261126TT16';
-import * as worldbook from './worldbook.js?v=20261126TT16';
-import * as general from './general.js?v=20261126TT16';
-import * as messageActions from './message-actions.js?v=20261126TT16';
-import * as panels from './panels.js?v=20261126TT16';
-import * as coreFixes from './core-fixes.js?v=20261126TT16';
+import { local, importStPinsOnce, applyAppearance, clearAppearance } from './store.js?v=20261203TT21';
+import { ctx, h, toggleDrawer, SET_PANELS, settingsModule, openSettings, isDesktop, INSP_ID, inspectorModule, loadInspector, setInspector, setShellApi, paletteModule, PHONE_MQ, loadPhone, phoneModule, isFloatingOpen, closeOtherFloating, paintOneRange, paintRanges, flag, setSidebarCollapsed, resetInspectorMotion } from './util.js?v=20261203TT21';
+import { closeMenu } from './menu.js?v=20261203TT21';
+import * as sidebar from './sidebar.js?v=20261203TT21';
+import * as chrome from './chrome.js?v=20261203TT21';
+import * as reading from './reading.js?v=20261203TT21';
+import * as composer from './composer.js?v=20261203TT21';
+import * as keys from './keys.js?v=20261203TT21';
+import * as prompt from './prompt.js?v=20261203TT21';
+import * as presets from './presets.js?v=20261203TT21';
+import * as logprobs from './logprobs.js?v=20261203TT21';
+import * as worldbook from './worldbook.js?v=20261203TT21';
+import * as general from './general.js?v=20261203TT21';
+import * as messageActions from './message-actions.js?v=20261203TT21';
+import * as panels from './panels.js?v=20261203TT21';
+import * as coreFixes from './core-fixes.js?v=20261203TT21';
 
 const BODY_CLASSES = ['ag2', 'ag2-phone'];
-const BODY_FLAGS = ['ag2-welcome', 'ag2-side-collapsed', 'ag2-ready', 'ag2-wand-open', 'ag2-set-open', 'ag2-insp-open', 'ag2-kb', 'ag2-sheet-drag', 'ag2-ph-covered'];
+const BODY_FLAGS = ['ag2-welcome', 'ag2-side-collapsed', 'ag2-side-sliding', 'ag2-ready', 'ag2-wand-open', 'ag2-set-open', 'ag2-insp-open', 'ag2-insp-closing', 'ag2-insp-boot', 'ag2-instant', 'ag2-kb', 'ag2-sheet-drag', 'ag2-ph-covered'];
 let on = false;
 let lateEnable = false;
 let shell = null;
@@ -78,7 +78,7 @@ function fail(e) {
 const api = {
     /** focus: move focus to the counterpart button (clicks); the ⌘\ shortcut keeps it. */
     setCollapsed(v, { focus = true } = {}) {
-        flag.set('ag2-side-collapsed', !!v);
+        setSidebarCollapsed(v); // FLIP + lighter blur while it slides (util)
         local.set('sidebar', v ? 'collapsed' : 'open');
         if (focus) (v ? document.querySelector('#ag2-title .ag2-expand') : document.querySelector('#ag2-sidebar [data-act="collapse"]'))?.focus?.({ preventScroll: true });
     },
@@ -100,6 +100,8 @@ export function enable({ appReady = false } = {}) {
         coreFixes.mount(); // before any settings drawer opens
         applyAppearance(); // accent / reading size / width / meta (§5.5): attributes only
         if (local.get('sidebar') === 'collapsed') flag.set('ag2-side-collapsed');
+        // left open: its room is kept from the first frame until alignPanels opens it (CSS §5.6)
+        if (isDesktop() && local.get('inspector') === 'open') flag.set('ag2-insp-boot');
         shell = h('div');
         shell.id = 'ag2-shell';
         shell.dataset.build = BUILD;
@@ -226,7 +228,11 @@ async function alignPanels() {
         if (el.id === INSP_ID && wantInsp) continue;
         if (el.id) await toggleDrawer(el.id, false);
     }
-    if (wantInsp) await setInspector(true, { persist: false });
+    try {
+        if (wantInsp) await setInspector(true, { persist: false });
+    } finally {
+        flag.set('ag2-insp-boot', false); // open now (the same room), or not opened after all
+    }
     if (adopt) await openSettings(null);
     watchPanels();
 }
@@ -393,6 +399,7 @@ export function disable({ reload = true } = {}) {
     setShellApi(null);
     try { closeMenu(); } catch { /* */ }
     try { settingsModule()?.unmount(); } catch { /* */ }
+    try { resetInspectorMotion(); } catch { /* */ }
     try { inspectorModule()?.unmount(); } catch { /* */ }
     try { clearAppearance(); } catch { /* */ }
     try { sidebar.unmount(); } catch { /* */ }

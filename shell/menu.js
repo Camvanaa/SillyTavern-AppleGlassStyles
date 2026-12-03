@@ -13,7 +13,7 @@
 // nodes stop mousedown propagation), Esc (capture, stopped so ST's own Esc logic
 // doesn't also run — §8 order), resize and blur. Arrow keys move focus.
 
-import { icon } from './icons.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
 
 let current = null;
 
@@ -119,20 +119,26 @@ export function openMenu(anchor, items, opt = {}) {
 
     // Position (fixed): below the anchor or at the pointer, kept 8px inside the viewport.
     const mw = el.offsetWidth, mh = el.offsetHeight;
-    let x, y;
+    let x, y, px, py; // px/py: the point the menu grows from (anchor centre / pointer)
     if (anchor instanceof Element) {
         const r = anchor.getBoundingClientRect();
         x = opt.align === 'end' ? r.right - mw : r.left;
         y = r.bottom + 6;
         if (y + mh > innerHeight - 8) y = Math.max(8, r.top - mh - 6);
+        px = r.left + r.width / 2; py = r.top + r.height / 2;
         anchor.setAttribute('aria-expanded', 'true');
     } else {
         x = anchor.x; y = anchor.y;
         if (y + mh > innerHeight - 8) y = Math.max(8, y - mh);
+        px = anchor.x; py = anchor.y;
     }
     x = Math.min(Math.max(8, x), innerWidth - mw - 8);
     el.style.left = Math.round(x) + 'px';
     el.style.top = Math.round(y) + 'px';
+    // ag2-pop scales from the trigger's side, not from the menu's centre
+    el.style.transformOrigin = `${Math.round(Math.min(Math.max(px - x, 0), mw))}px ${py > y + mh / 2 ? mh : 0}px`;
+    // a label cut by the ellipsis keeps its full text on hover
+    for (const l of el.querySelectorAll('.ag2-menu-label')) if (l.scrollWidth > l.clientWidth + 1) l.title = l.textContent;
 
     const c = {
         el, opt,

@@ -17,9 +17,9 @@
 // Every action is a click on ST's own control (`#option_*`, `#attachFile`, the model
 // <select>), as ST's core does it.
 
-import { icon } from './icons.js?v=20261126TT16';
-import { openMenu, closeMenu, positionPopover } from './menu.js?v=20261126TT16';
-import { ctx, h, guard, clickSt, toggleDrawer, openSettings, busy, onlineStatus, flag } from './util.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
+import { openMenu, closeMenu, positionPopover } from './menu.js?v=20261203TT21';
+import { ctx, h, guard, clickSt, toggleDrawer, openSettings, busy, onlineStatus, flag } from './util.js?v=20261203TT21';
 import { showBookmarksButtons } from '../../../../bookmarks.js';
 
 const NO_CONN_TEXT = '未连接 API — 点此连接';
@@ -92,17 +92,26 @@ export function mount() {
     const chat = document.getElementById('chat');
     const island = document.getElementById('nonQRFormItems');
     if (fs && chat && 'ResizeObserver' in window) {
-        ro = new ResizeObserver(() => {
+        const nearBottom = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
+        // Where the reader was before #chat itself changed size: a shrink keeps scrollTop, so
+        // the box can't tell afterwards. Phone keyboard (#sheld follows the visual viewport)
+        // and window resizes would otherwise slide the latest message under the composer.
+        let pinned = nearBottom();
+        on(chat, 'scroll', () => { pinned = nearBottom(); }, { passive: true });
+        ro = new ResizeObserver(entries => {
             if (island) form.classList.toggle('ag2-multi', island.getBoundingClientRect().height > 62);
             const hgt = Math.round(fs.getBoundingClientRect().height) + 'px';
-            if (chat.style.getPropertyValue('--ag2-dock-h') === hgt) return;
-            const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
-            // on #chat, its only reader (CSS registers it as non-inherited)
-            chat.style.setProperty('--ag2-dock-h', hgt);
-            if (atBottom) chat.scrollTop = chat.scrollHeight;
+            if (chat.style.getPropertyValue('--ag2-dock-h') !== hgt) {
+                const atBottom = nearBottom();
+                // on #chat, its only reader (CSS registers it as non-inherited)
+                chat.style.setProperty('--ag2-dock-h', hgt);
+                if (atBottom) chat.scrollTop = chat.scrollHeight;
+            }
+            if (pinned && entries.some(e => e.target === chat) && !nearBottom()) chat.scrollTop = chat.scrollHeight;
         });
         ro.observe(fs);
         if (island) ro.observe(island);
+        ro.observe(chat);
     }
 
     watchQr(form);
@@ -340,6 +349,12 @@ function modelMenu() {
         id: 'ag2-model-menu', className: 'ag2-menu-models', align: 'end', focusFirst: false,
         onClose: () => model?.classList.remove('ag2-open'),
     });
+    // a long list (OpenRouter: hundreds) opens with the current model in view
+    const menu = document.getElementById('ag2-model-menu');
+    const checked = sel && menu && [...menu.querySelectorAll('.ag2-menu-item')].find(b => b.dataset.item === 'm:' + sel.value);
+    if (checked && (checked.offsetTop < menu.scrollTop || checked.offsetTop + checked.offsetHeight > menu.scrollTop + menu.clientHeight)) {
+        menu.scrollTop = checked.offsetTop - (menu.clientHeight - checked.offsetHeight) / 2;
+    }
 }
 
 // ------------------------------------------------------------------ QR ghost

@@ -14,13 +14,13 @@
 // group_edit of the open group. Anything else → ask ST to re-select (its own
 // #rm_button_selected_ch) and show a neutral placeholder meanwhile.
 
-import { icon } from './icons.js?v=20261126TT16';
-import { openMenu, closeMenu } from './menu.js?v=20261126TT16';
-import { local } from './store.js?v=20261126TT16';
-import { ctx, h, guard, clickSt, isDesktop, INSP_ID, setInspector, restoreInspectorPin, getCurrentChatId, toDate, isFloatingOpen, flag } from './util.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
+import { openMenu, closeMenu } from './menu.js?v=20261203TT21';
+import { local } from './store.js?v=20261203TT21';
+import { ctx, h, guard, clickSt, isDesktop, INSP_ID, setInspector, restoreInspectorPin, getCurrentChatId, toDate, isFloatingOpen, flag, fmtNum, slideSheld } from './util.js?v=20261203TT21';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261126TT16';
-import { guarded } from './index.js?v=20261126TT16';
+export { SHELL } from './util.js?v=20261203TT21';
+import { guarded } from './index.js?v=20261203TT21';
 import { openGroupId } from '../../../../group-chats.js';
 
 let panel = null;
@@ -214,7 +214,7 @@ export function sync() {
     if (!mounted) return;
     // both layouts: desktop column / floating panel, phone full-screen sheet (§5.9)
     const open = panel.classList.contains('openDrawer');
-    flag.set('ag2-insp-open', open);
+    slideSheld(() => flag.set('ag2-insp-open', open)); // #sheld follows by FLIP (util)
     if (open) panel.classList.add('pinnedOpen');
     const t = document.querySelector('#ag2-tools [data-act="insp"]');
     if (t) { t.setAttribute('aria-pressed', String(open)); t.classList.toggle('ag2-on', open); }
@@ -295,7 +295,7 @@ function renderChar(c) {
     const alts = Array.isArray(ch.data?.alternate_greetings) ? ch.data.alternate_greetings.length : 0;
     ui.first.top.querySelector('[data-ag2-act="alt"]').textContent = alts ? `${alts} 个备选` : '添加备选';
     // Secondary entries
-    const val = (a, v) => { ui.links.querySelector(`[data-ag2-act="${a}"] .ag2-insp-row-v`).textContent = v; };
+    const val = (a, v) => { const el = ui.links.querySelector(`[data-ag2-act="${a}"] .ag2-insp-row-v`); el.textContent = v; el.title = v; };
     val('persona', personaFor(c, ch.avatar));
     val('charworld', ch.data?.extensions?.world || '未绑定');
     const notes = String(ch.data?.creator_notes || ch.creatorcomment || '').trim();
@@ -309,7 +309,7 @@ function renderChar(c) {
     // Footer: ST's token counter (#result_info) + creation date
     const tot = ($id('result_info_total_tokens')?.textContent || '').trim();
     const perm = ($id('result_info_permanent_tokens')?.textContent || '').trim();
-    ui.foot.querySelector('.ag2-insp-tok').textContent = /\d/.test(tot) ? `永久 ${perm || '—'} · 总计 ${tot} tokens` : '正在统计 tokens…';
+    ui.foot.querySelector('.ag2-insp-tok').textContent = /\d/.test(tot) ? `永久 ${perm ? fmtNum(perm) : '—'} · 总计 ${fmtNum(tot)} tokens` : '正在统计 tokens…';
     const d = toDate($id('create_date_pole')?.value) || toDate(ch.create_date);
     ui.foot.querySelector('.ag2-insp-date').textContent = d && !isNaN(d) ? `创建于 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '';
 }
@@ -402,7 +402,7 @@ function renderChat(c) {
     const note = String(md.note_prompt ?? '').trim();
     const rows = [
         ['聊天文件', file],
-        ['消息', `${n} 条`],
+        ['消息', `${fmtNum(n)} 条`],
         ['聊天世界书', md.world_info || '未绑定', 'chatworld'],
         ['分支', md.main_chat ? `检查点 · 主线 ${md.main_chat}` : '主线'],
     ];

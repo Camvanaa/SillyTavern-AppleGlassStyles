@@ -1,10 +1,11 @@
 // Apple Glass 2 shell — title capsule, tool capsule, welcome page (DESIGN §5.2, §5.10).
 
-import { icon } from './icons.js?v=20261126TT16';
-import { openMenu } from './menu.js?v=20261126TT16';
-import { ctx, h, guard, thumb, fmtTime, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen } from './util.js?v=20261126TT16';
+import { icon } from './icons.js?v=20261203TT21';
+import { openMenu } from './menu.js?v=20261203TT21';
+import { ctx, h, guard, thumb, fmtTime, fmtNum, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen } from './util.js?v=20261203TT21';
+import { local } from './store.js?v=20261203TT21';
 import { showBookmarksButtons } from '../../../../bookmarks.js';
-import { getRecent, isLoaded, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261126TT16';
+import { getRecent, isLoaded, loadError, byLastMes, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261203TT21';
 
 let title = null, tools = null, welcome = null;
 let generating = false;
@@ -148,8 +149,12 @@ export function updateTitle() {
     title.querySelector('.ag2-title-name').textContent = name;
     const world = c.chatMetadata?.world_info || charWorld(c);
     const n = Array.isArray(c.chat) ? c.chat.length : 0;
-    const sub = generating ? '正在回复…' : `${n} 条消息${world ? ' · 世界书 ' + world : ''}`;
-    title.querySelector('.ag2-title-sub').textContent = sub;
+    const count = `${fmtNum(n)} 条消息${world ? ' · 世界书 ' + world : ''}`;
+    const sub = generating ? '正在回复…' : count;
+    // while generating the count stays underneath, invisible (CSS ::after): same width
+    const subEl = title.querySelector('.ag2-title-sub');
+    subEl.replaceChildren(h('span', '', sub));
+    subEl.dataset.keep = generating ? count : '';
     title.querySelector('.ag2-title-btn').title = `${name} · ${sub}`;
     if (tools) {
         tools.querySelector('[data-act="wi"]').classList.toggle('ag2-has', !!world);
@@ -179,7 +184,7 @@ export function renderWelcome() {
     welcome.querySelector('.ag2-wel-title').textContent = greeting();
     const grid = welcome.querySelector('.ag2-wel-grid');
     const all = getRecent();
-    const list = all.slice().sort((a, b) => (b.pinned - a.pinned) || ((Date.parse(b.last_mes) || 0) - (Date.parse(a.last_mes) || 0))).slice(0, 6);
+    const list = all.slice().sort((a, b) => (b.pinned - a.pinned) || byLastMes(a, b)).slice(0, 6);
     const frag = document.createDocumentFragment();
     for (const e of list) {
         const b = row('ag2-wel-card');
@@ -187,9 +192,21 @@ export function renderWelcome() {
         b.title = `${e.name} · ${e.file_name.replace(/\.jsonl$/, '')}`;
         const head = h('span', 'ag2-wel-card-head');
         head.append(avatarEl(e, 32), h('span', 'ag2-row-name', e.name), h('span', 'ag2-row-time', fmtTime(e.last_mes)));
-        b.append(head, h('span', 'ag2-wel-card-text', e.text || `${e.chat_items || 0} 条消息`));
+        b.append(head, h('span', 'ag2-wel-card-text', e.text || (e.chat_items ? `${fmtNum(e.chat_items)} 条消息` : '空对话')));
         frag.append(b);
     }
-    if (!list.length) frag.append(h('div', 'ag2-empty-note', isLoaded() ? '还没有对话' : '正在载入…'));
+    // The list arrives after the splash. Until then, hold the room of last time's cards
+    // (invisible) so the greeting and the buttons below don't jump when they land.
+    const ghosts = isLoaded() ? 0 : Number(local.get('welCards', 0)) || 0;
+    for (let i = 0; i < Math.min(ghosts, 6); i++) {
+        const g = h('div', 'ag2-wel-card ag2-wel-ghost');
+        g.setAttribute('aria-hidden', 'true');
+        const head = h('span', 'ag2-wel-card-head');
+        head.append(h('span', 'ag2-av ag2-av-32'));
+        g.append(head, h('span', 'ag2-wel-card-text'));
+        frag.append(g);
+    }
+    if (!list.length && !ghosts) frag.append(h('div', 'ag2-empty-note', !isLoaded() ? '正在载入…' : loadError() ? '无法载入对话' : '还没有对话'));
+    if (isLoaded() && !loadError() && local.get('welCards') !== list.length) local.set('welCards', list.length);
     grid.replaceChildren(frag);
 }

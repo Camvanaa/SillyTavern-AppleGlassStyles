@@ -8,7 +8,7 @@ import {
     is_send_press, isChatSaving, getThumbnailUrl, user_avatar, online_status,
 } from '../../../../../script.js';
 import { openGroupById, openGroupChat, deleteGroupChatByName, is_group_generating } from '../../../../group-chats.js';
-import { local } from './store.js?v=20261126TT16';
+import { local } from './store.js?v=20261203TT21';
 
 export { doNavbarIconClick, getCurrentChatId, newAssistantChat };
 
@@ -103,8 +103,21 @@ export function summary(text, max = 120) {
         .replace(/[*_~`#>|]+/g, '')
         .replace(/\s+/g, ' ')
         .trim();
-    return s.length > max ? s.slice(0, max) + '…' : s;
+    return clip(s, max);
 }
+
+const graphemes = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : null;
+/** Cut to `max` characters + “…” without splitting an emoji, flag or accented letter. */
+export function clip(text, max) {
+    const s = String(text ?? '');
+    if (s.length <= max) return s;
+    const parts = graphemes ? Array.from(graphemes.segment(s), g => g.segment) : Array.from(s);
+    return parts.length > max ? parts.slice(0, max).join('') + '…' : s;
+}
+
+const numFmt = typeof Intl !== 'undefined' ? new Intl.NumberFormat('zh-CN') : null;
+/** 1284 → “1,284”; anything that is not a finite number is returned as text. */
+export const fmtNum = n => (Number.isFinite(Number(n)) && String(n).trim() !== '' && numFmt ? numFmt.format(Number(n)) : String(n ?? ''));
 
 export const stem = f => String(f ?? '').replace(/\.jsonl$/i, '');
 
@@ -173,7 +186,7 @@ let phoneLoading = null;
 export const phoneModule = () => phoneMod;
 export async function loadPhone() {
     if (!phoneMod) {
-        phoneLoading ||= import('./phone.js?v=20261126TT16').then(current);
+        phoneLoading ||= import('./phone.js?v=20261203TT21').then(current);
         try { phoneMod = await phoneLoading; } finally { phoneLoading = null; }
     }
     return phoneMod;
@@ -186,7 +199,7 @@ export const settingsModule = () => setMod;
 /** Imports settings.js (once) without opening the window — the palette searches its index. */
 export async function loadSettings() {
     if (!setMod) {
-        setLoading ||= import('./settings.js?v=20261126TT16').then(current);
+        setLoading ||= import('./settings.js?v=20261203TT21').then(current);
         try { setMod = await setLoading; } finally { setLoading = null; }
     }
     return setMod;
@@ -221,13 +234,108 @@ let inspLoading = null;
 export const inspectorModule = () => inspMod;
 export async function loadInspector() {
     if (!inspMod) {
-        inspLoading ||= import('./inspector.js?v=20261126TT16').then(current);
+        inspLoading ||= import('./inspector.js?v=20261203TT21').then(current);
         try { inspMod = await inspLoading; } finally { inspLoading = null; }
     }
     if (inspMod && document.body.classList.contains('ag2')) inspMod.mount();
     return inspMod;
 }
 export const isInspectorOpen = () => !!document.getElementById(INSP_ID)?.classList.contains('openDrawer');
+
+// ---------------------------------------------------------------- motion (§7)
+export const reducedMotion = () => document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tokenMs = (name, fallback) => {
+    const v = parseFloat(getComputedStyle(document.body).getPropertyValue(name));
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+};
+/** The CSS motion tokens for WAAPI: durations read live, curves as in §0. */
+export const MOTION = {
+    get panel() { return tokenMs('--ag2-dur-panel', 280); },
+    get dur() { return tokenMs('--ag2-dur', 200); },
+    ease: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    sheet: 'cubic-bezier(0.32, 0.72, 0, 1)',
+};
+/** Resolves after two frames (or 100ms in a window that stops drawing). */
+export const twoFrames = () => new Promise(resolve => {
+    const t = setTimeout(resolve, 100);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); resolve(); }));
+});
+
+/**
+ * Keyboard actions land at once (⌘\ ⌘. Esc): body[data-ag2-instant] turns off the panels'
+ * transitions/animations (CSS §2) and slideSheld() while `fn` runs, until two frames later.
+ */
+let instantDepth = 0;
+const INSTANT = ['ag2-sidebar', 'ag2-title', 'ag2-tools', 'ag2-welcome', INSP_ID];
+export async function instantly(fn) {
+    instantDepth++;
+    flag.set('ag2-instant');
+    try {
+        return await fn();
+    } finally {
+        await twoFrames();
+        if (--instantDepth === 0) {
+            flag.set('ag2-instant', false);
+            // `animation: none` lifted starts the entrance of anything shown meanwhile (the
+            // inspector's slide-in): getAnimations() flushes style, finish() lands it.
+            for (const id of INSTANT) {
+                for (const a of document.getElementById(id)?.getAnimations() || []) {
+                    if (typeof CSSAnimation !== 'undefined' && a instanceof CSSAnimation) try { a.finish(); } catch { /* infinite */ }
+                }
+            }
+        }
+    }
+}
+const moveless = () => flag.has('ag2-instant') || reducedMotion() || document.hidden;
+
+/**
+ * The stage follows the sidebar / inspector by FLIP: the new boxes apply at once (one layout:
+ * messages re-wrap once at most, not on every frame of a left/width transition) and
+ * `translate` carries each from where it was on screen, on the panel clock. The chat and the
+ * welcome page keep their centre, the title capsule its left edge, the tool capsule its right.
+ * Interruptible: a second change starts from where the moving box is; a change that leaves
+ * a box where it was lets its slide run on.
+ */
+const STAGE = [['sheld', 'c'], ['ag2-welcome', 'c'], ['ag2-title', 'l'], ['ag2-tools', 'r']];
+const stageAnims = new Map();
+export function slideSheld(change) {
+    const nodes = STAGE.map(([id, edge]) => [document.getElementById(id), edge]).filter(([n]) => n);
+    if (!nodes.length || !isDesktop() || moveless()) {
+        stageAnims.forEach(a => a.cancel());
+        stageAnims.clear();
+        change();
+        return;
+    }
+    const box = n => `${n.offsetLeft} ${n.offsetWidth}`; // layout box, without the translate
+    const before = nodes.map(([n]) => [box(n), n.getBoundingClientRect()]);
+    change();
+    const at = (r, edge) => (edge === 'l' ? r.left : edge === 'r' ? r.right : r.left + r.width / 2);
+    nodes.forEach(([n, edge], i) => {
+        const [box0, a] = before[i];
+        if (box(n) === box0) return;
+        stageAnims.get(n)?.cancel();
+        stageAnims.delete(n);
+        const b = n.getBoundingClientRect();
+        if (!a.width || !b.width) return; // shown or hidden by the change: nothing to carry
+        const dx = Math.round(at(a, edge) - at(b, edge));
+        if (Math.abs(dx) < 1) return;
+        const anim = n.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: MOTION.panel, easing: MOTION.sheet });
+        stageAnims.set(n, anim);
+        anim.finished.then(() => { if (stageAnims.get(n) === anim) stageAnims.delete(n); }, () => {});
+    });
+}
+
+/** Sidebar collapse / expand: FLIP for #sheld, and a lighter blur while the glass moves. */
+let slidingTimer = 0;
+export function setSidebarCollapsed(v) {
+    const was = flag.has('ag2-side-collapsed');
+    if (was !== !!v && isDesktop() && !moveless()) {
+        flag.set('ag2-side-sliding');
+        clearTimeout(slidingTimer);
+        slidingTimer = setTimeout(() => flag.set('ag2-side-sliding', false), MOTION.panel + 40);
+    }
+    slideSheld(() => flag.set('ag2-side-collapsed', !!v));
+}
 
 /** Puts `pinnedOpen` back to what ST's own lock checkbox says. */
 export function restoreInspectorPin() {
@@ -245,12 +353,70 @@ export async function setInspector(want, { persist = true } = {}) {
     const p = document.getElementById(INSP_ID);
     if (!p || !await loadInspector()) return false;
     if (!document.body.classList.contains('ag2')) return false; // shell torn down meanwhile
-    if (want === undefined) want = !p.classList.contains('openDrawer');
+    // a toggle during a close (sliding out, or ST still closing it) means “open again”
+    if (want === undefined) want = closing || closeFlight ? true : !p.classList.contains('openDrawer');
     if (persist && isDesktop()) local.set('inspector', want ? 'open' : 'closed');
-    if (want) p.classList.add('pinnedOpen');
-    await toggleDrawer(INSP_ID, want);
-    if (!want) restoreInspectorPin();
+    if (want) {
+        if (closing) {
+            // re-opened while sliding out: turn the slide around from where it is
+            const { anim } = closing;
+            closing = closeFlight = null; // that close is over (it returns without closing ST's drawer)
+            slideSheld(() => flag.set('ag2-insp-closing', false));
+            if (moveless()) anim.cancel();
+            else {
+                anim.reverse();
+                anim.finished.then(() => anim.cancel(), () => {});
+            }
+        } else if (closeFlight) {
+            await closeFlight; // slid out already: let ST finish closing, then a normal open
+        }
+        p.classList.add('pinnedOpen');
+        await toggleDrawer(INSP_ID, true);
+        return true;
+    }
+    if (closing || closeFlight) return true; // already on its way out
+    const flight = (async () => {
+        let lastExit = null;
+        if (p.classList.contains('openDrawer') && flag.has('ag2-insp-open') && !moveless()) {
+            // Exit (DESIGN §7, choreograph): the chat takes the room at once (FLIP) while the
+            // panel slides out — right on desktop, down on phones — shorter than the 280ms
+            // entry. ST closes the drawer after it: the panel keeps its open styling till gone.
+            const anim = p.animate([{ translate: '0 0' }, { translate: isDesktop() ? 'calc(100% + 24px) 0' : '0 100%' }],
+                { duration: MOTION.dur, easing: MOTION.sheet, fill: 'forwards' });
+            const me = closing = { anim };
+            slideSheld(() => flag.set('ag2-insp-closing'));
+            let done = true;
+            await Promise.race([anim.finished, new Promise(r => setTimeout(r, MOTION.dur + 200))]).catch(() => { done = false; });
+            if (closing !== me || !done) return false; // re-opened (reversed) or torn down
+            closing = null;
+            lastExit = anim; // fill: forwards keeps it off screen until ST hides it
+        }
+        try {
+            await toggleDrawer(INSP_ID, false);
+        } finally {
+            // ST's class flip has run the drawer observer (a microtask): the panel is
+            // display:none now, so dropping the off-screen translate cannot flash it back
+            lastExit?.cancel();
+            slideSheld(() => flag.set('ag2-insp-closing', false)); // no-op unless ST kept it open
+        }
+        restoreInspectorPin();
+        return true;
+    })();
+    closeFlight = flight;
+    try {
+        await flight;
+    } finally {
+        if (closeFlight === flight) closeFlight = null;
+    }
     return true;
+}
+let closing = null;     // { anim } while the inspector slides out (reversible)
+let closeFlight = null; // the whole close, slide + ST closing the drawer
+/** Shell teardown: drop a running exit slide. */
+export function resetInspectorMotion() {
+    closing?.anim.cancel();
+    closing = closeFlight = null;
+    flag.set('ag2-insp-closing', false);
 }
 
 // ---------------------------------------------------------------- command palette (§5.7)
@@ -265,7 +431,7 @@ export const paletteModule = () => palMod;
 /** Opens the ⌘K palette; palette.js is imported on first use only (not at cold start). */
 export async function openPalette(opt = {}) {
     if (!palMod) {
-        palLoading ||= import('./palette.js?v=20261126TT16').then(current);
+        palLoading ||= import('./palette.js?v=20261203TT21').then(current);
         try { palMod = await palLoading; } finally { palLoading = null; }
     }
     if (!palMod || !document.body.classList.contains('ag2')) return false; // stale, or shell torn down meanwhile
