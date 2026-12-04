@@ -2,16 +2,22 @@
 // Header · search (opens the ⌘K command palette, P4) · segments 对话/角色/群组 ·
 // list · footer (connection, persona, settings).
 
-import { icon } from './icons.js?v=20261203TT21';
-import { openMenu } from './menu.js?v=20261203TT21';
-import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
+import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261204TT22';
+import { timestampToMoment } from '../../../../utils.js';
 import {
     ctx, h, toast, guard, fmtTime, ageDays, summary, stem, thumb, charIndex, toggleDrawer, clickSt, toDate, fmtNum,
     openSettings, openEntry, openCharacter, openGroup, renameEntry, deleteEntry, getCurrentChatId, personaAvatar, onlineStatus, isDesktop, setInspector,
     openPalette, modKeyLabel, modCombo,
-} from './util.js?v=20261203TT21';
+} from './util.js?v=20261204TT22';
 
 const SEGMENTS = [['chats', '对话'], ['chars', '角色'], ['groups', '群组']];
+const CHAR_SORTS = [
+    ['name', '名称（收藏优先）'],
+    ['newest', '导入时间（最新在前）'],
+    ['oldest', '导入时间（最早在前）'],
+];
 let root = null;
 let recent = [];          // last /api/chats/recent result (enriched)
 let loadSeq = 0;
@@ -37,8 +43,11 @@ export function mount(shell, api) {
         <button type="button" class="ag2-search" data-act="search" aria-label="搜索对话、角色、命令" aria-haspopup="dialog" aria-keyshortcuts="${modKeyLabel() === '⌘' ? 'Meta+K' : 'Control+K'}">
             ${icon('search', 15)}<span class="ag2-search-ph">搜索对话、角色、命令</span><kbd>${modKeyLabel()}K</kbd>
         </button>
-        <div class="ag2-seg" role="tablist" aria-label="侧栏分段">
-            ${SEGMENTS.map(([k, t]) => `<button type="button" role="tab" data-seg="${k}">${t}</button>`).join('')}
+        <div class="ag2-side-tabs">
+            <div class="ag2-seg" role="tablist" aria-label="侧栏分段">
+                ${SEGMENTS.map(([k, t]) => `<button type="button" role="tab" data-seg="${k}">${t}</button>`).join('')}
+            </div>
+            <button type="button" class="ag2-ib ag2-char-sort" data-act="char-sort" aria-label="角色排序" aria-haspopup="menu" aria-expanded="false">${icon('arrow-down-up', 16)}</button>
         </div>
         <div class="ag2-side-list"></div>
         <div class="ag2-side-foot">
@@ -60,6 +69,7 @@ export function mount(shell, api) {
         const act = b.dataset.act;
         if (act === 'collapse') api.setCollapsed(true);
         else if (act === 'new') newMenu(b);
+        else if (act === 'char-sort') charSortMenu(b);
         else if (act === 'search') openPalette();             // ⌘K palette (§5.7)
         else if (act === 'conn') openSettings('api');          // 设置 › 连接
         else if (act === 'persona') openSettings('persona');   // 设置 › 人设
@@ -110,7 +120,29 @@ export function setSegment(seg, silent) {
         b.setAttribute('aria-selected', String(on));
     }
     if (!silent) local.set('seg', seg);
+    updateCharSortTitle();
     render();
+}
+
+const charSort = () => CHAR_SORTS.find(([id]) => id === local.get('charSort')) || CHAR_SORTS[0];
+
+function updateCharSortTitle() {
+    root.querySelector('.ag2-char-sort').title = `角色排序：${charSort()[1]}`;
+}
+
+function charSortMenu(anchor) {
+    if (anchor.getAttribute('aria-expanded') === 'true') { closeMenu(); return; }
+    const [current] = charSort();
+    openMenu(anchor, CHAR_SORTS.map(([id, label]) => ({
+        id, label, checked: id === current, icon: id === current ? 'check' : undefined,
+        onSelect: () => {
+            if (id === current) return;
+            local.set('charSort', id);
+            updateCharSortTitle();
+            render();
+            root.querySelector('.ag2-side-list').scrollTop = 0;
+        },
+    })), { align: 'end', focusFirst: true });
 }
 
 function newMenu(anchor) {
@@ -309,6 +341,9 @@ function renderChats(frag) {
 
 const isFav = x => x?.fav === true || x?.fav === 'true' || x?.data?.extensions?.fav === true;
 const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hans-CN');
+// ST and TT stamp create_date on import. Prefer it to file metadata, which can
+// move when a card is edited or copied; fall back for cards without a saved date.
+const addedAt = ch => timestampToMoment(ch.create_date).valueOf() || Math.max(0, Number(ch.date_added) || 0);
 
 function entityRow(kind, id, name, sub, avatar, fav, active) {
     const b = row('ag2-row ag2-ent-row' + (active ? ' ag2-on' : ''));
@@ -328,15 +363,19 @@ function entityRow(kind, id, name, sub, avatar, fav, active) {
 
 function renderChars(frag) {
     const c = ctx();
+    const [sort] = charSort();
+    const byImport = sort !== 'name';
     const tagName = new Map((c.tags || []).map(t => [t.id, t.name]));
-    const list = c.characters.map((ch, id) => ({ ch, id, name: ch.name, fav: isFav(ch) }))
-        .sort((a, b) => (b.fav - a.fav) || byName(a, b));
+    const list = c.characters.map((ch, id) => ({ ch, id, name: ch.name, fav: isFav(ch), added: byImport ? addedAt(ch) : 0 }))
+        .sort((a, b) => byImport
+            ? (Number(!a.added) - Number(!b.added)) || (sort === 'newest' ? b.added - a.added : a.added - b.added) || byName(a, b)
+            : (b.fav - a.fav) || byName(a, b));
     if (!list.length) { frag.append(h('div', 'ag2-empty-note', '还没有角色')); return; }
-    const favs = list.filter(x => x.fav);
-    if (favs.length) section(frag, '收藏');
+    const hasFaves = !byImport && list[0].fav;
+    if (hasFaves) section(frag, '收藏');
     let started = false;
     for (const x of list) {
-        if (!x.fav && !started && favs.length) { section(frag, '全部'); started = true; }
+        if (!x.fav && !started && hasFaves) { section(frag, '全部'); started = true; }
         const img = h('img', 'ag2-av ag2-av-36'); img.alt = ''; img.loading = 'lazy'; img.draggable = false; img.src = thumb('avatar', x.ch.avatar);
         const active = !c.groupId && String(c.characterId) === String(x.id);
         // Secondary line: the character's tags (descriptions are prompt text, often macros).

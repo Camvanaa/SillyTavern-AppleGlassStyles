@@ -1,5 +1,5 @@
 // Apple Glass 2 shell — state storage (DESIGN §9.1 “状态存储”).
-//   localStorage `ag2.*`            per device: sidebar collapsed, sidebar segment, inspector, phone page,
+//   localStorage `ag2.*`            per device: sidebar collapsed, segment and sort, inspector, phone page,
 //                                   welcome card count (room held while the list loads)
 //   extension_settings.appleGlass2  per account: pins, accent, scheme, reading size/width, meta display
 // Never touches ST's NavLockOn / NavOpened / LNavLockOn keys.

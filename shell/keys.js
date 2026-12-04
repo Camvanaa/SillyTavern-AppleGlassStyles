@@ -9,10 +9,10 @@
 //   Esc              shell layers first, capture phase: palette → menu (menu.js) → settings
 //                    window (settings.js) → inspector; nothing of ours open → ST's own Esc.
 // Never fires while an IME is composing, on auto-repeat of the palette key, or on top of an
-// ST popup. One window-capture listener, added on enable and removed on teardown.
+// ST popup. Listeners are added on enable and removed on teardown.
 
-import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag, instantly } from './util.js?v=20261203TT21';
-import { isMenuOpen } from './menu.js?v=20261203TT21';
+import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag, instantly } from './util.js?v=20261204TT22';
+import { isMenuOpen } from './menu.js?v=20261204TT22';
 
 let mounted = false;
 
@@ -20,11 +20,19 @@ export function mount() {
     if (mounted) return;
     mounted = true;
     window.addEventListener('keydown', onKey, true);
+    document.body.addEventListener('keydown', fenceHelperEscape);
 }
 
 export function unmount() {
     mounted = false;
     window.removeEventListener('keydown', onKey, true);
+    document.body.removeEventListener('keydown', fenceHelperEscape);
+}
+
+// Let Tavern Helper's popup handle Escape first, but don't pass it on to ST's
+// document listener (which would also close the drawer behind the popup).
+function fenceHelperEscape(e) {
+    if (e.key === 'Escape' && e.composedPath().some(el => el instanceof Element && el.classList.contains('TH-popup'))) e.stopPropagation();
 }
 
 const TEXT_SEL = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]), textarea, select, [contenteditable=""], [contenteditable="true"]';

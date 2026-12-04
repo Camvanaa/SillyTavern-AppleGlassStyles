@@ -19,14 +19,14 @@
 // the sheet below the head (same CSS variables as the window). Drag the grabber / head down
 // to dismiss.
 
-import { ctx, h, guard, closeSelect2s, toggleDrawer, SET_PANELS, pageOfPanel, isPhone, thumb, personaAvatar, nativeSelectOpen, paintRanges, paintOneRange, current, flag, MOTION, reducedMotion } from './util.js?v=20261203TT21';
+import { ctx, h, guard, closeSelect2s, toggleDrawer, SET_PANELS, pageOfPanel, isPhone, thumb, personaAvatar, nativeSelectOpen, tavernHelperModalOpen, paintRanges, paintOneRange, current, flag, MOTION, reducedMotion } from './util.js?v=20261204TT22';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261203TT21';
-import { icon } from './icons.js?v=20261203TT21';
-import { local, appearance, setAppearance, systemSolid, ACCENTS, READ_SIZE, READ_WIDTH } from './store.js?v=20261203TT21';
-import { isMenuOpen } from './menu.js?v=20261203TT21';
-import { renderUpdates } from './updates.js?v=20261203TT21';
-import { isTauri, renderTauriSettings } from './tauri-settings.js?v=20261203TT21';
+export { SHELL } from './util.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT22';
+import { local, appearance, setAppearance, systemSolid, ACCENTS, READ_SIZE, READ_WIDTH } from './store.js?v=20261204TT22';
+import { isMenuOpen } from './menu.js?v=20261204TT22';
+import { renderUpdates } from './updates.js?v=20261204TT22';
+import { isTauri, renderTauriSettings } from './tauri-settings.js?v=20261204TT22';
 
 const PAGES = [
     { id: 'api', name: '连接', icon: 'plug', tile: 'green', group: 0, lead: '选择 API 来源，填写地址、密钥和模型。' },
@@ -387,7 +387,7 @@ let results = [];
 
 const loadSearch = async () => {
     if (!searchMod) {
-        const mod = current(await import('./search.js?v=20261203TT21'));
+        const mod = current(await import('./search.js?v=20261204TT22'));
         if (!mod) return null;
         mod.init(PAGES.map(({ id, name, lead }) => ({ id, name, lead })));
         searchMod = mod;
@@ -1095,7 +1095,7 @@ const visible = sel => { try { return $(sel).is(':visible'); } catch { return fa
 /** ST layers that own Esc while they are up (they sit above the window). */
 function stLayerUp() {
     return !!document.querySelector('dialog[open]')
-        || !!document.querySelector('.select2-container--open')
+        || !!document.querySelector('.select2-container--open') || tavernHelperModalOpen()
         || visible('#shadow_popup') || visible('#dialogue_popup') || visible('#character_popup')
         || visible('#completion_prompt_manager_popup')
         || visible('#select_chat_popup') || visible('#curEditTextarea') || visible('#dialogue_del_mes_cancel')

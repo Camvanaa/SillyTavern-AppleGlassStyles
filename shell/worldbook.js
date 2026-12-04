@@ -1,6 +1,6 @@
 // Named states are legible without an emoji font. Preserve values and restore on teardown.
-import { openMenu, closeMenu } from './menu.js?v=20261203TT21';
-import { icon } from './icons.js?v=20261203TT21';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT22';
 let cleanup = null;
 /** An entry's primary keywords: ST's select2 box (desktop) or its comma-separated textarea. */
 const entryKeys = entry => {

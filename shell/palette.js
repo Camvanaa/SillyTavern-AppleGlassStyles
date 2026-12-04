@@ -10,18 +10,18 @@
 // Matching: substring first (prefix / word start rank higher), then in-order subsequence;
 // matched characters are bold + underlined. Every action goes through ST's own entry points.
 
-import { icon } from './icons.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
 import { world_names, selected_world_info, METADATA_KEY } from '../../../../world-info.js';
 import {
     ctx, h, guard, toast, thumb, fmtTime, summary, stem, clickSt, openEntry, openCharacter, openGroup,
     openSettings, loadSettings, setInspector, isInspectorOpen, isDesktop, modKeyLabel, modCombo, getShellApi,
     flag,
-} from './util.js?v=20261203TT21';
-import { setAppearance } from './store.js?v=20261203TT21';
+} from './util.js?v=20261204TT22';
+import { setAppearance } from './store.js?v=20261204TT22';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261203TT21';
-import { getRecent, openRightMenu } from './sidebar.js?v=20261203TT21';
-import { closeMenu } from './menu.js?v=20261203TT21';
+export { SHELL } from './util.js?v=20261204TT22';
+import { getRecent, openRightMenu } from './sidebar.js?v=20261204TT22';
+import { closeMenu } from './menu.js?v=20261204TT22';
 import { fixToastrForDialogs } from '../../../../../scripts/popup.js';
 
 const GROUPS = {

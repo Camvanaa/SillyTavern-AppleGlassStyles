@@ -14,14 +14,14 @@
 // keyboard's top edge.
 // State: localStorage ag2.phPage = list | chat (per device, §9.1).
 
-import { icon } from './icons.js?v=20261203TT21';
-import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261203TT21';
-import { local } from './store.js?v=20261203TT21';
-import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
+import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261204TT22';
+import { local } from './store.js?v=20261204TT22';
+import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261204TT22';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261203TT21';
-import { chatMenuItems } from './chrome.js?v=20261203TT21';
-import { segment, setSegment } from './sidebar.js?v=20261203TT21';
+export { SHELL } from './util.js?v=20261204TT22';
+import { chatMenuItems } from './chrome.js?v=20261204TT22';
+import { segment, setSegment } from './sidebar.js?v=20261204TT22';
 
 const TABS = [['chats', '对话', 'messages-square'], ['chars', '角色', 'users'], ['wi', '世界书', 'book-open'], ['settings', '设置', 'settings']];
 const SEG_TITLE = { chats: '对话', chars: '角色', groups: '群组' };

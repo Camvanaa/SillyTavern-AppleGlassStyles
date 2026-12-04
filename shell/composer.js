@@ -17,9 +17,9 @@
 // Every action is a click on ST's own control (`#option_*`, `#attachFile`, the model
 // <select>), as ST's core does it.
 
-import { icon } from './icons.js?v=20261203TT21';
-import { openMenu, closeMenu, positionPopover } from './menu.js?v=20261203TT21';
-import { ctx, h, guard, clickSt, toggleDrawer, openSettings, busy, onlineStatus, flag } from './util.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
+import { openMenu, closeMenu, positionPopover } from './menu.js?v=20261204TT22';
+import { ctx, h, guard, clickSt, toggleDrawer, openSettings, busy, onlineStatus, flag } from './util.js?v=20261204TT22';
 import { showBookmarksButtons } from '../../../../bookmarks.js';
 
 const NO_CONN_TEXT = '未连接 API — 点此连接';

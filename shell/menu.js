@@ -1,7 +1,7 @@
 // Apple Glass 2 shell — generic popover menu (DESIGN §5.8).
 // openMenu(anchor, items, opt) → close()
 //   anchor: Element (menu below/aligned to it) or { x, y } (context menu at a point)
-//   items:  { label, icon, onSelect(btn), danger, disabled, hint, submenu, keepOpen }
+//   items:  { label, icon, onSelect(btn), danger, disabled, hint, submenu, keepOpen, checked }
 //           | { separator: true } | { header: 'text' }
 //           submenu → trailing chevron; keepOpen → the menu stays open after the click
 //   opt:    { align: 'start'|'end', id, className, onClose, focusFirst, host,
@@ -13,7 +13,7 @@
 // nodes stop mousedown propagation), Esc (capture, stopped so ST's own Esc logic
 // doesn't also run — §8 order), resize and blur. Arrow keys move focus.
 
-import { icon } from './icons.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
 
 let current = null;
 
@@ -96,7 +96,9 @@ export function openMenu(anchor, items, opt = {}) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'ag2-menu-item' + (it.danger ? ' ag2-danger' : '');
-        b.setAttribute('role', 'menuitem');
+        const radio = typeof it.checked === 'boolean';
+        b.setAttribute('role', radio ? 'menuitemradio' : 'menuitem');
+        if (radio) b.setAttribute('aria-checked', String(it.checked));
         b.disabled = !!it.disabled;
         b.innerHTML = (it.icon ? icon(it.icon, 16) : '<span class="ag2-i-pad"></span>') + '<span class="ag2-menu-label"></span>'
             + (it.hint ? '<span class="ag2-menu-hint"></span>' : '') + (it.submenu ? icon('chevron-right', 14, 'ag2-menu-sub') : '');

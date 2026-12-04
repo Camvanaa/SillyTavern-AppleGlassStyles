@@ -1,11 +1,11 @@
 // Apple Glass 2 shell — title capsule, tool capsule, welcome page (DESIGN §5.2, §5.10).
 
-import { icon } from './icons.js?v=20261203TT21';
-import { openMenu } from './menu.js?v=20261203TT21';
-import { ctx, h, guard, thumb, fmtTime, fmtNum, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen } from './util.js?v=20261203TT21';
-import { local } from './store.js?v=20261203TT21';
+import { icon } from './icons.js?v=20261204TT22';
+import { openMenu } from './menu.js?v=20261204TT22';
+import { ctx, h, guard, thumb, fmtTime, fmtNum, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen } from './util.js?v=20261204TT22';
+import { local } from './store.js?v=20261204TT22';
 import { showBookmarksButtons } from '../../../../bookmarks.js';
-import { getRecent, isLoaded, loadError, byLastMes, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261203TT21';
+import { getRecent, isLoaded, loadError, byLastMes, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261204TT22';
 
 let title = null, tools = null, welcome = null;
 let generating = false;
