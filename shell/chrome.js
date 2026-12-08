@@ -1,15 +1,17 @@
 // Apple Glass 2 shell — title capsule, tool capsule, welcome page (DESIGN §5.2, §5.10).
 
-import { icon } from './icons.js?v=20261204TT22';
-import { openMenu } from './menu.js?v=20261204TT22';
-import { ctx, h, guard, thumb, fmtTime, fmtNum, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen } from './util.js?v=20261204TT22';
-import { local } from './store.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT23';
+import { openMenu } from './menu.js?v=20261204TT23';
+import { ctx, h, guard, thumb, fmtTime, fmtNum, clickSt, openEntry, openSettings, newAssistantChat, setInspector, modCombo, isPhone, isFloatingOpen, flag } from './util.js?v=20261204TT23';
+import { local } from './store.js?v=20261204TT23';
 import { showBookmarksButtons } from '../../../../bookmarks.js';
-import { getRecent, isLoaded, loadError, byLastMes, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261204TT22';
+import { getRecent, isLoaded, loadError, byLastMes, openRightMenu, row, rowKeys, avatarEl } from './sidebar.js?v=20261204TT23';
 
 let title = null, tools = null, welcome = null;
 let generating = false;
 let toolsSize = null;
+let welStaggered = false;
+const WEL_DELAYS = [0, 35, 65, 90, 110, 125];
 
 export function mount(shell, api) {
     // Title capsule: [expand-sidebar] [avatar · name / subtitle ⌄]
@@ -74,9 +76,13 @@ export function mount(shell, api) {
     rowKeys(welcome);
     rowKeys(title); // the title trigger is a two-line div[role=button]
     shell.append(title, tools, welcome);
-    toolsSize = new ResizeObserver(() => {
-        const width = tools?.getBoundingClientRect().width || 0;
-        if (width) shell.style.setProperty('--ag2-tools-w', `${width}px`);
+    toolsSize = new ResizeObserver(entries => {
+        const entry = entries[0];
+        const width = Math.round(entry?.borderBoxSize?.[0]?.inlineSize || entry?.contentRect?.width || 0);
+        if (width && title) {
+            const val = `${width}px`;
+            if (title.style.getPropertyValue('--ag2-tools-w') !== val) title.style.setProperty('--ag2-tools-w', val);
+        }
     });
     toolsSize.observe(tools);
 }
@@ -84,7 +90,8 @@ export function mount(shell, api) {
 export function unmount() {
     toolsSize?.disconnect();
     toolsSize = null;
-    title?.parentElement?.style.removeProperty('--ag2-tools-w');
+    welStaggered = false;
+    title?.style.removeProperty('--ag2-tools-w');
     title?.remove(); tools?.remove(); welcome?.remove();
     title = tools = welcome = null;
 }
@@ -137,12 +144,19 @@ export function updateTitle() {
         const g = c.groups.find(x => String(x.id) === String(c.groupId));
         name = g?.name || name;
         av.classList.add('ag2-av-stack');
-        if (g?.avatar_url) { av.classList.remove('ag2-av-stack'); const i = h('img'); i.alt = ''; i.src = g.avatar_url; av.append(i); }
-        else for (const m of (g?.members || []).slice(0, 2)) { const i = h('img'); i.alt = ''; i.src = thumb('avatar', m); av.append(i); }
+        if (g?.avatar_url) { av.classList.remove('ag2-av-stack'); const i = h('img'); i.alt = ''; i.dataset.ag2AvName = name; i.src = g.avatar_url; av.append(i); }
+        else for (const m of (g?.members || []).slice(0, 2)) {
+            const i = h('img'); i.alt = '';
+            const ch = (c.characters || []).find(x => x?.avatar === m);
+            i.dataset.ag2AvName = ch?.name || name;
+            i.src = thumb('avatar', m);
+            av.append(i);
+        }
     } else {
         av.classList.remove('ag2-av-stack');
         const ch = c.characters[c.characterId];
         const i = h('img'); i.alt = '';
+        i.dataset.ag2AvName = ch?.name || name;
         i.src = ch ? thumb('avatar', ch.avatar) : 'img/five.png';
         av.append(i);
     }
@@ -185,19 +199,28 @@ export function renderWelcome() {
     const grid = welcome.querySelector('.ag2-wel-grid');
     const all = getRecent();
     const list = all.slice().sort((a, b) => (b.pinned - a.pinned) || byLastMes(a, b)).slice(0, 6);
+    const visible = flag.has('ag2-welcome') && !isPhone();
+    const animateIn = visible && isLoaded() && list.length > 0 && !welStaggered;
+    if (animateIn) welStaggered = true;
     const frag = document.createDocumentFragment();
-    for (const e of list) {
-        const b = row('ag2-wel-card');
+    list.forEach((e, idx) => {
+        const b = row(animateIn ? 'ag2-wel-card ag2-wel-enter' : 'ag2-wel-card');
+        if (animateIn) b.style.setProperty('--ag2-stagger', `${WEL_DELAYS[idx] ?? 125}ms`);
         b.dataset.idx = String(all.indexOf(e));
         b.title = `${e.name} · ${e.file_name.replace(/\.jsonl$/, '')}`;
         const head = h('span', 'ag2-wel-card-head');
         head.append(avatarEl(e, 32), h('span', 'ag2-row-name', e.name), h('span', 'ag2-row-time', fmtTime(e.last_mes)));
         b.append(head, h('span', 'ag2-wel-card-text', e.text || (e.chat_items ? `${fmtNum(e.chat_items)} 条消息` : '空对话')));
         frag.append(b);
-    }
+    });
     // The list arrives after the splash. Until then, hold the room of last time's cards
-    // (invisible) so the greeting and the buttons below don't jump when they land.
-    const ghosts = isLoaded() ? 0 : Number(local.get('welCards', 0)) || 0;
+    // (or up to 6 ghost cards on a fresh browser) so the greeting and the buttons below
+    // don't jump when /api/chats/recent lands.
+    const saved = local.get('welCards');
+    const c = ctx();
+    const knownEntities = (c.characters?.length || 0) + (c.groups?.length || 0);
+    const defaultGhosts = knownEntities > 0 ? Math.min(knownEntities, 6) : 6;
+    const ghosts = isLoaded() ? 0 : (saved !== null ? (Number(saved) || 0) : defaultGhosts);
     for (let i = 0; i < Math.min(ghosts, 6); i++) {
         const g = h('div', 'ag2-wel-card ag2-wel-ghost');
         g.setAttribute('aria-hidden', 'true');

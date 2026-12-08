@@ -1,6 +1,6 @@
 // Named states are legible without an emoji font. Preserve values and restore on teardown.
-import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
-import { icon } from './icons.js?v=20261204TT22';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT23';
+import { icon } from './icons.js?v=20261204TT23';
 let cleanup = null;
 /** An entry's primary keywords: ST's select2 box (desktop) or its comma-separated textarea. */
 const entryKeys = entry => {
@@ -167,15 +167,28 @@ export function mount() {
             summary.button.setAttribute('aria-label', `${name}，${state}，展开编辑`);
         }
     };
-    const observer = new MutationObserver(render);
+    let renderRaf = 0;
+    const scheduleRender = () => {
+        if (!renderRaf) renderRaf = requestAnimationFrame(() => { renderRaf = 0; render(); });
+    };
+    const isOwnNode = n => n?.nodeType === 1 && typeof n.className === 'string' && n.className.includes('ag2-wi-');
+    const observer = new MutationObserver(records => {
+        const relevant = records.some(r => {
+            const nodes = [...r.addedNodes, ...r.removedNodes];
+            return !nodes.length || nodes.some(n => !isOwnNode(n));
+        });
+        if (relevant) scheduleRender();
+    });
     observer.observe(list, { childList: true, subtree: true });
-    list.addEventListener('input', render);
-    list.addEventListener('change', render);
+    list.addEventListener('input', scheduleRender);
+    list.addEventListener('change', scheduleRender);
     const onClick = () => queueMicrotask(render);
     list.addEventListener('click', onClick);
     render();
     cleanup = () => {
         observer.disconnect();
+        if (renderRaf) cancelAnimationFrame(renderRaf);
+        renderRaf = 0;
         if (active) {
             active.watch.disconnect();
             if (active.$) active.$(books).off('.ag2wb');
@@ -184,10 +197,10 @@ export function mount() {
             active.button.remove();
             selector.classList.remove('ag2-wi-active-open');
         }
-        list.removeEventListener('input', render);
-        list.removeEventListener('change', render);
+        list.removeEventListener('input', scheduleRender);
+        list.removeEventListener('change', scheduleRender);
         list.removeEventListener('click', onClick);
-        if (document.getElementById('ag2-worldbook-menu') || document.getElementById('ag2-wi-entry-menu')) closeMenu();
+        if (document.getElementById('ag2-worldbook-menu') || document.getElementById('ag2-wi-entry-menu')) closeMenu({ instant: true, restoreFocus: false });
         for (const { button, open, actions, menu, labels } of summaries.values()) {
             button.removeEventListener('click', open);
             actions.removeEventListener('click', menu);

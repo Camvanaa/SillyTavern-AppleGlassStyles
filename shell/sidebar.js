@@ -2,15 +2,15 @@
 // Header · search (opens the ⌘K command palette, P4) · segments 对话/角色/群组 ·
 // list · footer (connection, persona, settings).
 
-import { icon } from './icons.js?v=20261204TT22';
-import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
-import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT23';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT23';
+import { local, isPinned, setPinned, renamePin, pinList } from './store.js?v=20261204TT23';
 import { timestampToMoment } from '../../../../utils.js';
 import {
     ctx, h, toast, guard, fmtTime, ageDays, summary, stem, thumb, charIndex, toggleDrawer, clickSt, toDate, fmtNum,
     openSettings, openEntry, openCharacter, openGroup, renameEntry, deleteEntry, getCurrentChatId, personaAvatar, onlineStatus, isDesktop, setInspector,
     openPalette, modKeyLabel, modCombo,
-} from './util.js?v=20261204TT22';
+} from './util.js?v=20261204TT23';
 
 const SEGMENTS = [['chats', '对话'], ['chars', '角色'], ['groups', '群组']];
 const CHAR_SORTS = [
@@ -81,7 +81,7 @@ export function mount(shell, api) {
     const list = root.querySelector('.ag2-side-list');
     list.addEventListener('click', onListClick);
     list.addEventListener('contextmenu', onListContext);
-    longPress(list);
+    cancelPress = longPress(list);
     rowKeys(list);
     // A refresh 1.5s after a message re-sorts the list (the active chat moves to the top).
     // While a mouse is over the rows that would move the row about to be clicked: hold the
@@ -98,6 +98,8 @@ export function mount(shell, api) {
 }
 
 export function unmount() {
+    cancelPress?.();
+    cancelPress = null;
     root?.remove();
     root = null;
     recent = [];
@@ -282,11 +284,19 @@ export function avatarEl(e, size) {
         const st = h('span', `ag2-av ag2-av-${size} ag2-av-stack`);
         const m = (e.members || []).slice(0, 2);
         if (!m.length) st.innerHTML = icon('users', 18);
-        for (const a of m) { const i = h('img'); i.alt = ''; i.loading = 'lazy'; i.draggable = false; i.src = thumb('avatar', a); st.append(i); }
+        const chars = ctx().characters || [];
+        for (const a of m) {
+            const i = h('img'); i.alt = ''; i.loading = 'lazy'; i.draggable = false;
+            const ch = chars.find(x => x?.avatar === a);
+            i.dataset.ag2AvName = ch?.name || e.name || '';
+            i.src = thumb('avatar', a);
+            st.append(i);
+        }
         return st;
     }
     const img = h('img', `ag2-av ag2-av-${size}`);
     img.alt = ''; img.loading = 'lazy'; img.draggable = false;
+    img.dataset.ag2AvName = e.name || '';
     img.src = e.group ? e.groupAvatar : thumb('avatar', e.avatar);
     return img;
 }
@@ -376,7 +386,9 @@ function renderChars(frag) {
     let started = false;
     for (const x of list) {
         if (!x.fav && !started && hasFaves) { section(frag, '全部'); started = true; }
-        const img = h('img', 'ag2-av ag2-av-36'); img.alt = ''; img.loading = 'lazy'; img.draggable = false; img.src = thumb('avatar', x.ch.avatar);
+        const img = h('img', 'ag2-av ag2-av-36'); img.alt = ''; img.loading = 'lazy'; img.draggable = false;
+        img.dataset.ag2AvName = x.name || '';
+        img.src = thumb('avatar', x.ch.avatar);
         const active = !c.groupId && String(c.characterId) === String(x.id);
         // Secondary line: the character's tags (descriptions are prompt text, often macros).
         const tagNames = (c.tagMap?.[x.ch.avatar] || []).map(id => tagName.get(id)).filter(Boolean).join(' · ');
@@ -397,7 +409,7 @@ function renderGroups(frag) {
         return;
     }
     for (const x of list) {
-        const av = avatarEl({ group: x.g.id, groupAvatar: x.g.avatar_url || '', members: x.g.members || [] }, 36);
+        const av = avatarEl({ group: x.g.id, name: x.name, groupAvatar: x.g.avatar_url || '', members: x.g.members || [] }, 36);
         frag.append(entityRow('group', x.g.id, x.name, `${(x.g.members || []).length} 位成员`, av, x.fav, String(c.groupId) === String(x.g.id)));
     }
 }
@@ -422,18 +434,25 @@ async function onListClick(ev) {
  * click that follows the release is swallowed (it would open the chat under the menu).
  */
 let pressAt = 0;
+let cancelPress = null;
 function longPress(list) {
-    let timer = 0, start = null, fired = false;
-    const cancel = () => { clearTimeout(timer); timer = 0; start = null; };
+    let timer = 0, start = null, fired = false, pressRow = null;
+    const cancel = () => {
+        clearTimeout(timer); timer = 0; start = null;
+        if (pressRow) { pressRow.classList.remove('ag2-pressing'); pressRow = null; }
+    };
     list.addEventListener('pointerdown', e => {
         if (e.pointerType !== 'touch') return;
         const row = e.target.closest('.ag2-chat-row');
         if (!row) return;
+        cancel();
         fired = false;
         start = { x: e.clientX, y: e.clientY };
-        clearTimeout(timer);
+        pressRow = row;
+        row.classList.add('ag2-pressing');
         timer = setTimeout(() => {
             timer = 0;
+            if (pressRow) { pressRow.classList.remove('ag2-pressing'); pressRow = null; }
             if (Date.now() - pressAt < 800) return; // the native contextmenu already opened it
             fired = true;
             pressAt = Date.now();
@@ -450,11 +469,13 @@ function longPress(list) {
         e.preventDefault();
         e.stopImmediatePropagation();
     }, true);
+    return cancel;
 }
 
 function onListContext(ev) {
     const row = ev.target.closest('.ag2-chat-row');
     if (!row) return;
+    cancelPress?.();
     ev.preventDefault();
     if (ev.pointerType === 'touch') { // Android's long-press contextmenu
         if (Date.now() - pressAt < 800) return; // the touch long-press already opened it
@@ -538,7 +559,10 @@ export function updateFooter() {
     conn.title = ok ? `已连接 · ${label}（点按打开连接设置）` : '未连接（点按打开连接设置）';
     const c = ctx();
     const p = root.querySelector('.ag2-persona');
-    p.querySelector('img').src = thumb('persona', personaAvatar());
+    const pImg = p.querySelector('img');
+    pImg.dataset.ag2AvKeep = '1';
+    pImg.dataset.ag2AvName = c.name1 || '';
+    pImg.src = thumb('persona', personaAvatar());
     p.querySelector('.ag2-persona-name').textContent = c.name1 || '';
     p.title = `${c.name1 || ''} · 切换人设`;
 }

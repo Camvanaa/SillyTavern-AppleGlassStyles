@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "build": "20261204TT22",
-  "sourceCommit": "45aaa45359ec321db8dbde8e953ed86323c8b27d",
+  "build": "20261204TT23",
+  "sourceCommit": "a5f021e9de1dfd839fb27bc3d9aa70ae0e0cd12e",
   "installUrl": "https://github.com/Camvanaa/SillyTavern-AppleGlassStyles",
-  "themeSha256": "c22d27d5412cbe97d21ac2d5cff47e52e18328fc2af01b5be04193d36d0aeb7f"
+  "themeSha256": "5749987fc3f8a72daa97563f900b7469dfe8e1e105ddaf3ccf766a6e7d4ace1a"
 }

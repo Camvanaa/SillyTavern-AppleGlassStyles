@@ -8,9 +8,9 @@
 // utils.toggleDrawer), scrolls it into view inside the drawer and flashes an accent ring.
 
 import { toggleDrawer as stToggleInline } from '../../../../utils.js';
-import { SET_PANELS } from './util.js?v=20261204TT22';
+import { SET_PANELS } from './util.js?v=20261204TT23';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261204TT22';
+export { SHELL } from './util.js?v=20261204TT23';
 
 /** Shell-built pages: static entries (their DOM is rendered on demand). */
 const SHELL_ITEMS = [
@@ -189,13 +189,13 @@ export async function reveal(r, go, body) {
         const top = sc.scrollTop + (a.top - c.top) - Math.max(16, (c.height - a.height) / 3);
         sc.scrollTo({ top: Math.max(0, top), behavior: reduced ? 'auto' : 'smooth' });
     }
-    // accent ring: blinks 1.2s (CSS), static under reduced motion; cleared afterwards
+    // accent ring: single 650ms pulse (CSS), static under reduced motion; cleared afterwards
     clearTimeout(hitTimer);
     hitEl?.classList.remove('ag2-hit');
     void row.offsetWidth; // restart the animation when the same row is hit twice
     row.classList.add('ag2-hit');
     hitEl = row;
-    hitTimer = setTimeout(() => { row.classList.remove('ag2-hit'); if (hitEl === row) hitEl = null; }, reduced ? 2000 : 1600);
+    hitTimer = setTimeout(() => { row.classList.remove('ag2-hit'); if (hitEl === row) hitEl = null; }, reduced ? 1200 : 900);
     return row;
 }
 

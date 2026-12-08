@@ -14,13 +14,18 @@
 // group_edit of the open group. Anything else → ask ST to re-select (its own
 // #rm_button_selected_ch) and show a neutral placeholder meanwhile.
 
-import { icon } from './icons.js?v=20261204TT22';
-import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
-import { local } from './store.js?v=20261204TT22';
-import { ctx, h, guard, clickSt, isDesktop, INSP_ID, setInspector, restoreInspectorPin, getCurrentChatId, toDate, isFloatingOpen, flag, fmtNum, slideSheld } from './util.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT23';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT23';
+import { local } from './store.js?v=20261204TT23';
+import {
+    ctx, h, guard, clickSt, isDesktop, INSP_ID, setInspector, animateInspectorOpen,
+    grabInspectorForDrag, dismissInspectorFromDrag, resetInspectorMotion, restoreInspectorPin, getCurrentChatId,
+    toDate, isFloatingOpen, flag, fmtNum, slideSheld, MOTION, reducedMotion,
+    rubberband, projectMomentum, tryCapture, tryRelease, releaseDuration, initials, avatarTint,
+} from './util.js?v=20261204TT23';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261204TT22';
-import { guarded } from './index.js?v=20261204TT22';
+export { SHELL } from './util.js?v=20261204TT23';
+import { guarded } from './index.js?v=20261204TT23';
 import { openGroupId } from '../../../../group-chats.js';
 
 let panel = null;
@@ -33,6 +38,10 @@ let resyncKey = '';
 let raf = 0;
 let mq = null;
 let ui = {};
+let wasOpen = false;
+let inspDim = null;
+let dragging = false;
+let activeDragCleanup = null;
 
 const $id = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
@@ -66,7 +75,17 @@ export function mount() {
     if (!panel || !form) return;
     mounted = true;
 
-    // --- panel head: segments + close
+    // --- phone backdrop + grabber + panel head: segments + close
+    inspDim = node('div', 'ag2-insp-dim', 'ag2-insp-dim');
+    inspDim.hidden = true;
+    inspDim.addEventListener('pointerdown', e => {
+        if ((e.button === 0 || e.pointerType !== 'mouse') && !isDesktop()) setInspector(false);
+    });
+    document.body.append(inspDim);
+
+    const grab = node('div', 'ag2-insp-grab');
+    grab.setAttribute('aria-hidden', 'true');
+
     const head = node('div', 'ag2-insp-head', 'ag2-insp-head');
     head.innerHTML = `
         <div class="ag2-insp-seg" role="tablist" aria-label="检视器分段">
@@ -74,7 +93,9 @@ export function mount() {
             <button type="button" role="tab" data-ag2-act="seg" data-seg="chat"><span>本次对话</span></button>
         </div>
         <button type="button" class="ag2-insp-ib" data-ag2-act="close" aria-label="关闭检视器" title="关闭检视器">${icon('x', 16)}</button>`;
-    panel.prepend(head);
+    panel.prepend(grab, head);
+    dragInspector(grab);
+    dragInspector(head);
 
     const empty = node('div', 'ag2-insp-empty', 'ag2-insp-empty');
     empty.innerHTML = `${icon('panel-right', 30)}
@@ -86,7 +107,7 @@ export function mount() {
 
     // --- character page (inside ST's form; ST's fields are never moved)
     const hero = node('div', 'ag2-insp-hero', 'ag2-insp-hero');
-    hero.innerHTML = '<img alt="" draggable="false" decoding="async"><span class="ag2-insp-hero-fade"></span>';
+    hero.innerHTML = '<img alt="" draggable="false" decoding="async" data-ag2-av-keep="1" data-ag2-av-name=""><span class="ag2-insp-hero-fade"></span>';
     const acts = node('div', 'ag2-insp-actions', 'ag2-insp-actions');
     acts.innerHTML = `
         <button type="button" data-ag2-act="fav" title="收藏">${icon('star', 18)}<span>收藏</span></button>
@@ -178,14 +199,19 @@ export function mount() {
     sync();
 }
 
-const onMq = guarded(() => sync());
+const onMq = guarded(() => {
+    activeDragCleanup?.();
+    resetInspectorMotion();
+    sync();
+});
 
 export function unmount() {
     clearTimeout(notesTimer);
     clearTimeout(tagTimer);
+    activeDragCleanup?.();
     if (!mounted) return;
     mounted = false;
-    closeMenu();
+    closeMenu({ instant: true, restoreFocus: false });
     for (const [t, fn] of listeners) { try { ctx().eventSource.removeListener(t, fn); } catch { /* */ } }
     listeners = [];
     observers.forEach(o => o.disconnect());
@@ -199,14 +225,125 @@ export function unmount() {
     $id('tags_div')?.removeEventListener('focusout', onTagFocusOut);
     nodes.forEach(n => n.remove());
     nodes = [];
+    inspDim = null;
     $id('ag2-layer')?.remove();
     if (panel) {
+        panel.style.removeProperty('translate');
         for (const k of ['ag2Insp', 'ag2Edit', 'ag2Tagging', 'ag2Notes']) delete panel.dataset[k];
         restoreInspectorPin();
     }
     flag.set('ag2-insp-open', false);
+    flag.set('ag2-sheet-drag', false);
+    wasOpen = false;
     panel = null;
     ui = {};
+}
+
+/** Phone inspector sheet pull-to-dismiss with Apple rubber-band & momentum projection. */
+function dragInspector(handle) {
+    handle?.addEventListener('pointerdown', e => {
+        if (!mounted || !panel || isDesktop() || dragging || !e.isPrimary || e.button > 0
+            || !panel.classList.contains('openDrawer') || !flag.has('ag2-insp-open')
+            || e.target.closest('button, input, a, select, textarea')) return;
+        const startDy = grabInspectorForDrag(panel);
+        const sheetH = panel.getBoundingClientRect().height || innerHeight;
+        activeDragCleanup?.();
+        dragging = true;
+        const pointerId = e.pointerId;
+        tryCapture(handle, pointerId);
+        const y0 = e.clientY - startDy;
+        const t0 = performance.now();
+        let dy = startDy;
+        const samples = [[t0, e.clientY]];
+        const dimAt = v => Math.max(0, Math.min(1, 1 - v / (sheetH || 1)));
+        const apply = v => {
+            if (v == null) {
+                panel?.style.removeProperty('translate');
+                inspDim?.style.removeProperty('opacity');
+            } else {
+                panel?.style.setProperty('translate', `0 ${v}px`);
+                inspDim?.style.setProperty('opacity', String(dimAt(v)));
+            }
+        };
+        apply(dy);
+        flag.set('ag2-sheet-drag');
+        const move = ev => {
+            if (ev.pointerId !== pointerId) return;
+            const raw = ev.clientY - y0;
+            dy = raw >= 0 ? raw : rubberband(raw, Math.min(sheetH, 240), 0.45);
+            apply(dy);
+            const now = performance.now();
+            samples.push([now, ev.clientY]);
+            while (samples.length > 2 && now - samples[0][0] > 100) samples.shift();
+        };
+        const cleanup = (keepPos = false) => {
+            tryRelease(handle, pointerId);
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
+            window.removeEventListener('blur', cleanup);
+            if (keepPos !== true) {
+                flag.set('ag2-sheet-drag', false);
+                apply(null);
+            }
+            activeDragCleanup = null;
+            dragging = false;
+        };
+        const cancel = ev => { if (ev.pointerId === pointerId) cleanup(); };
+        const up = ev => {
+            if (ev.pointerId !== pointerId) return;
+            const now = performance.now();
+            const s0 = samples.find(s => now - s[0] <= 100) || [now, ev.clientY];
+            const v = (ev.clientY - s0[1]) / Math.max(16, now - s0[0]); // px/ms
+            const projected = dy + projectMomentum(v);
+            const dismiss = dy > 16 && (
+                v > 0.11
+                || (projected > sheetH * 0.42 && v >= -0.15)
+                || (dy > Math.min(120, sheetH * 0.28) && v >= -0.2)
+            );
+            cleanup(true);
+            if (reducedMotion()) {
+                flag.set('ag2-sheet-drag', false);
+                if (dismiss) dismissInspectorFromDrag(panel, dy, v);
+                else apply(null);
+                return;
+            }
+            if (dismiss) {
+                flag.set('ag2-sheet-drag', false);
+                dismissInspectorFromDrag(panel, dy, v);
+                return;
+            }
+            // Snap back with velocity-scaled duration + subtle overshoot on flick/stretch
+            const dur = releaseDuration(Math.abs(dy), v, MOTION.dur);
+            const easing = (dy < -6 || Math.abs(v) > 0.45) ? MOTION.snap : MOTION.ease;
+            let cancelled = false;
+            const anims = [
+                panel.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { duration: dur, easing, fill: 'forwards' }),
+            ];
+            if (inspDim && !inspDim.hidden) {
+                anims.push(inspDim.animate([{ opacity: dimAt(dy) }, { opacity: 1 }], { duration: dur, easing: MOTION.ease, fill: 'forwards' }));
+            }
+            const endSnap = () => {
+                cancelled = true;
+                for (const a of anims) a.cancel();
+                window.removeEventListener('blur', endSnap);
+                flag.set('ag2-sheet-drag', false);
+                apply(null);
+                activeDragCleanup = null;
+            };
+            activeDragCleanup = endSnap;
+            window.addEventListener('blur', endSnap);
+            Promise.race([
+                Promise.all(anims.map(a => a.finished)),
+                new Promise(r => setTimeout(r, dur + 200)),
+            ]).then(() => { if (!cancelled) endSnap(); }, () => {});
+        };
+        activeDragCleanup = cleanup;
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
+        window.addEventListener('blur', cleanup);
+    });
 }
 
 /** Follows ST's `.openDrawer` on the panel (called by index.js's drawer observer too). */
@@ -214,11 +351,20 @@ export function sync() {
     if (!mounted) return;
     // both layouts: desktop column / floating panel, phone full-screen sheet (§5.9)
     const open = panel.classList.contains('openDrawer');
+    const justOpened = open && !wasOpen;
+    wasOpen = open;
     slideSheld(() => flag.set('ag2-insp-open', open)); // #sheld follows by FLIP (util)
+    if (inspDim) {
+        inspDim.hidden = !(open && !isDesktop());
+        if (inspDim.hidden) inspDim.style.removeProperty('opacity');
+    }
     if (open) panel.classList.add('pinnedOpen');
     const t = document.querySelector('#ag2-tools [data-act="insp"]');
     if (t) { t.setAttribute('aria-pressed', String(open)); t.classList.toggle('ag2-on', open); }
-    if (open) render();
+    if (open) {
+        render();
+        if (justOpened) animateInspectorOpen(panel);
+    }
 }
 
 function schedule() {
@@ -276,7 +422,23 @@ function renderChar(c) {
     // Hero: the card's original image (not the thumbnail), §5.6
     const img = ui.hero.querySelector('img');
     const src = ch.avatar && ch.avatar !== 'none' ? `/characters/${encodeURIComponent(ch.avatar)}` : 'img/ai4.png';
-    if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    const chName = ch.name || '';
+    img.dataset.ag2AvKeep = '1';
+    img.dataset.ag2AvName = chName;
+    if (img.getAttribute('src') !== src) {
+        if (img.dataset.ag2AvBroken) {
+            delete img.dataset.ag2AvBroken;
+            const next = img.nextElementSibling;
+            if (next?.classList.contains('ag2-av-fallback')) next.remove();
+        }
+        img.setAttribute('src', src);
+    } else if (img.dataset.ag2AvBroken) {
+        const fb = img.nextElementSibling;
+        if (fb?.classList.contains('ag2-av-fallback')) {
+            fb.dataset.ag2Tint = avatarTint(chName);
+            fb.textContent = initials(chName);
+        }
+    }
     ui.name.textContent = ch.name || '';
     ui.name.title = ch.name || '';
     ui.acts.querySelector('[data-ag2-act="fav"]').classList.toggle('ag2-on', !!$id('favorite_button')?.classList.contains('fav_on'));

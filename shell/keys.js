@@ -11,8 +11,8 @@
 // Never fires while an IME is composing, on auto-repeat of the palette key, or on top of an
 // ST popup. Listeners are added on enable and removed on teardown.
 
-import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag, instantly } from './util.js?v=20261204TT22';
-import { isMenuOpen } from './menu.js?v=20261204TT22';
+import { isMac, openPalette, paletteModule, settingsModule, setInspector, isDesktop, getShellApi, ctx, INSP_ID, stLayerUp, nativeSelectOpen, flag, instantly } from './util.js?v=20261204TT23';
+import { isMenuOpen } from './menu.js?v=20261204TT23';
 
 let mounted = false;
 

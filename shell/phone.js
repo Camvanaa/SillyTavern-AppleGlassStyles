@@ -14,14 +14,14 @@
 // keyboard's top edge.
 // State: localStorage ag2.phPage = list | chat (per device, §9.1).
 
-import { icon } from './icons.js?v=20261204TT22';
-import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261204TT22';
-import { local } from './store.js?v=20261204TT22';
-import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT23';
+import { openMenu, closeMenu, isMenuOpen } from './menu.js?v=20261204TT23';
+import { local } from './store.js?v=20261204TT23';
+import { ctx, h, guard, getCurrentChatId, openSettings, setInspector, inspectorModule, openPalette, clickSt, flag } from './util.js?v=20261204TT23';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261204TT22';
-import { chatMenuItems } from './chrome.js?v=20261204TT22';
-import { segment, setSegment } from './sidebar.js?v=20261204TT22';
+export { SHELL } from './util.js?v=20261204TT23';
+import { chatMenuItems } from './chrome.js?v=20261204TT23';
+import { segment, setSegment } from './sidebar.js?v=20261204TT23';
 
 const TABS = [['chats', '对话', 'messages-square'], ['chars', '角色', 'users'], ['wi', '世界书', 'book-open'], ['settings', '设置', 'settings']];
 const SEG_TITLE = { chats: '对话', chars: '角色', groups: '群组' };
@@ -66,10 +66,9 @@ export function mount(shell) {
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-expanded', 'false');
     more.title = '更多';
-    setMoreIcon(more, 'ellipsis', '更多', false);
-    more.addEventListener('animationend', endSwap);
-    more.addEventListener('animationcancel', endSwap);
-    // ⋯ opens the chat menu; while it is open the same button is × and closes it (R3a task 1).
+    more.innerHTML = `<span class="ag2-more-i" aria-hidden="true">${icon('ellipsis', 20)}</span><span class="ag2-x-i" aria-hidden="true">${icon('x', 18)}</span>`;
+    setMoreOpen(more, false);
+    // ⋯ opens the chat menu; while it is open the same button transitions to × and closes it.
     more.addEventListener('click', () => {
         if (isMenuOpen() && moreMenuOwner === more) { closeMenu(); return; }
         moreMenu(more);
@@ -134,7 +133,7 @@ export function mount(shell) {
 export function unmount() {
     if (!mounted) return;
     mounted = false;
-    closeMenu();
+    closeMenu({ instant: true, restoreFocus: false });
     off.forEach(f => { try { f(); } catch { /* */ } });
     off = [];
     nodes.forEach(n => n.remove());
@@ -238,21 +237,14 @@ async function showInspector(seg) {
 /** The button that currently owns the open ⋯ menu (null when none) — R3a task 1. */
 let moreMenuOwner = null;
 
-/** Swaps the ⋯ button's glyph/label; the icon fades+rotates in via CSS (§5.9, --ag2-dur). */
-function setMoreIcon(btn, name, label, swap = true) {
+/** Toggles the persistent ⋯ / × icon layers on #ag2-ph-more (CSS transition, interruptible). */
+function setMoreOpen(btn, open) {
     if (!btn) return;
-    btn.innerHTML = icon(name, name === 'x' ? 18 : 20);
+    const label = open ? '关闭菜单' : '更多';
+    btn.classList.toggle('ag2-open', !!open);
     btn.setAttribute('aria-label', label);
     btn.title = label;
-    // The glyph turns in only for the ⋯ ⇄ × swap on a visible button, keyed on a class that
-    // clears itself (endSwap). A rule on the bare svg replayed on every list → chat push, when
-    // the button goes from display:none to shown.
-    if (swap && btn.getClientRects().length) btn.classList.add('ag2-swap');
-    else btn.classList.remove('ag2-swap');
-}
-
-function endSwap(e) {
-    e.currentTarget.classList.remove('ag2-swap');
+    btn.setAttribute('aria-expanded', String(!!open));
 }
 
 function moreMenu(anchor) {
@@ -274,16 +266,14 @@ function moreMenu(anchor) {
         // menu first) only restores the icon if it is still the owner.
         onClose: () => {
             if (moreMenuOwner === anchor) {
-                setMoreIcon(anchor, 'ellipsis', '更多');
-                anchor.setAttribute('aria-expanded', 'false');
+                setMoreOpen(anchor, false);
                 moreMenuOwner = null;
             }
         },
     });
     // Set after openMenu (its internal closeMenu() may have run the previous onClose).
     moreMenuOwner = anchor;
-    setMoreIcon(anchor, 'x', '关闭菜单');
-    anchor.setAttribute('aria-expanded', 'true');
+    setMoreOpen(anchor, true);
 }
 
 // ------------------------------------------------------------------ keyboard / viewport

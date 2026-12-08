@@ -7,24 +7,24 @@
 // class and listener it added and reloads the current chat.
 // Any exception during enable → automatic teardown + one toastr.
 
-export const BUILD = '20261204TT22';
+export const BUILD = '20261204TT23';
 
-import { local, importStPinsOnce, applyAppearance, clearAppearance } from './store.js?v=20261204TT22';
-import { ctx, h, toggleDrawer, SET_PANELS, settingsModule, openSettings, isDesktop, INSP_ID, inspectorModule, loadInspector, setInspector, setShellApi, paletteModule, PHONE_MQ, loadPhone, phoneModule, isFloatingOpen, closeOtherFloating, paintOneRange, paintRanges, flag, setSidebarCollapsed, resetInspectorMotion } from './util.js?v=20261204TT22';
-import { closeMenu } from './menu.js?v=20261204TT22';
-import * as sidebar from './sidebar.js?v=20261204TT22';
-import * as chrome from './chrome.js?v=20261204TT22';
-import * as reading from './reading.js?v=20261204TT22';
-import * as composer from './composer.js?v=20261204TT22';
-import * as keys from './keys.js?v=20261204TT22';
-import * as prompt from './prompt.js?v=20261204TT22';
-import * as presets from './presets.js?v=20261204TT22';
-import * as logprobs from './logprobs.js?v=20261204TT22';
-import * as worldbook from './worldbook.js?v=20261204TT22';
-import * as general from './general.js?v=20261204TT22';
-import * as messageActions from './message-actions.js?v=20261204TT22';
-import * as panels from './panels.js?v=20261204TT22';
-import * as coreFixes from './core-fixes.js?v=20261204TT22';
+import { local, importStPinsOnce, applyAppearance, clearAppearance } from './store.js?v=20261204TT23';
+import { ctx, h, toggleDrawer, SET_PANELS, settingsModule, openSettings, isDesktop, INSP_ID, inspectorModule, loadInspector, setInspector, setShellApi, paletteModule, PHONE_MQ, loadPhone, phoneModule, isFloatingOpen, closeOtherFloating, paintOneRange, paintRanges, flag, setSidebarCollapsed, resetInspectorMotion, installAvatarFallback } from './util.js?v=20261204TT23';
+import { closeMenu } from './menu.js?v=20261204TT23';
+import * as sidebar from './sidebar.js?v=20261204TT23';
+import * as chrome from './chrome.js?v=20261204TT23';
+import * as reading from './reading.js?v=20261204TT23';
+import * as composer from './composer.js?v=20261204TT23';
+import * as keys from './keys.js?v=20261204TT23';
+import * as prompt from './prompt.js?v=20261204TT23';
+import * as presets from './presets.js?v=20261204TT23';
+import * as logprobs from './logprobs.js?v=20261204TT23';
+import * as worldbook from './worldbook.js?v=20261204TT23';
+import * as general from './general.js?v=20261204TT23';
+import * as messageActions from './message-actions.js?v=20261204TT23';
+import * as panels from './panels.js?v=20261204TT23';
+import * as coreFixes from './core-fixes.js?v=20261204TT23';
 
 const BODY_CLASSES = ['ag2', 'ag2-phone'];
 const BODY_FLAGS = ['ag2-welcome', 'ag2-side-collapsed', 'ag2-side-sliding', 'ag2-ready', 'ag2-wand-open', 'ag2-set-open', 'ag2-insp-open', 'ag2-insp-closing', 'ag2-insp-boot', 'ag2-instant', 'ag2-kb', 'ag2-sheet-drag', 'ag2-ph-covered'];
@@ -106,6 +106,7 @@ export function enable({ appReady = false } = {}) {
         shell.id = 'ag2-shell';
         shell.dataset.build = BUILD;
         document.body.append(shell);
+        floatCleanups.push(installAvatarFallback());
         setShellApi(api);
         keys.mount(); // ⌘K / ⌘\ / ⌘. / Esc layers (§8); the palette module loads on first use
         sidebar.mount(shell, api);
@@ -131,7 +132,7 @@ export function enable({ appReady = false } = {}) {
         const refreshRecent = debounced(() => sidebar.refresh(), 250);
         const refreshSoon = debounced(() => sidebar.refresh(), 1500);
         listen(E.APP_READY, safe(onReady));
-        listen(E.CHAT_CHANGED, safe(() => { chrome.updateTitle(); updateWelcome(); sidebar.render(); refreshRecent(); decorateSoon(); composer.syncText(); }));
+        listen(E.CHAT_CHANGED, safe(() => { chrome.updateTitle(); updateWelcome(); sidebar.render(); refreshRecent(); decorateSoon(); composer.syncText(); composer.syncQr(); }));
         for (const t of [E.MESSAGE_SWIPED, E.MESSAGE_UPDATED, E.MESSAGE_EDITED, E.MESSAGE_RECEIVED, E.MESSAGE_DELETED,
             E.MORE_MESSAGES_LOADED, E.CHARACTER_MESSAGE_RENDERED, E.USER_MESSAGE_RENDERED]) if (t) listen(t, decorateSoon);
         for (const t of [E.ONLINE_STATUS_CHANGED, E.CHATCOMPLETION_MODEL_CHANGED, E.CHATCOMPLETION_SOURCE_CHANGED,
@@ -201,8 +202,10 @@ async function onReady() {
     sidebar.updateFooter();
     chrome.updateTitle();
     composer.updateModel();
+    composer.syncQr();
     reading.decorate();
     updateWelcome();
+    if (flag.has('ag2-welcome')) chrome.renderWelcome();
     await sidebar.refresh();
     // ST re-opens pinned drawers ~300ms after start (RossAscends-mods); align once after it.
     later(alignPanels, 700);
@@ -360,7 +363,10 @@ function watchFloating() {
 function updateWelcome() {
     if (!on) return;
     const c = ctx();
-    const welcome = c.characterId === undefined && !c.groupId && !!document.querySelector('#chat .welcomePanel');
+    // Treat an empty #chat with no active character/group as welcome from frame 1 so
+    // #ag2-tools starts at welcome width and never shrinks when ST mounts .welcomePanel.
+    const welcome = c.characterId === undefined && !c.groupId
+        && (!!document.querySelector('#chat .welcomePanel') || !document.querySelector('#chat > .mes'));
     const was = flag.has('ag2-welcome');
     flag.set('ag2-welcome', welcome);
     if (welcome && !was) chrome.renderWelcome();
@@ -397,7 +403,7 @@ export function disable({ reload = true } = {}) {
     try { general.unmount(); } catch { /* */ }
     try { paletteModule()?.unmount(); } catch { /* */ }
     setShellApi(null);
-    try { closeMenu(); } catch { /* */ }
+    try { closeMenu({ instant: true, restoreFocus: false }); } catch { /* */ }
     try { settingsModule()?.unmount(); } catch { /* */ }
     try { resetInspectorMotion(); } catch { /* */ }
     try { inspectorModule()?.unmount(); } catch { /* */ }
@@ -409,7 +415,7 @@ export function disable({ reload = true } = {}) {
     try { reading.undecorate(); } catch { /* */ }
     shell?.remove();
     shell = null;
-    document.querySelectorAll('[id^="ag2-"]').forEach(n => n.remove());
+    document.querySelectorAll('[id^="ag2-"], .ag2-menu, .ag2-menu-out').forEach(n => n.remove());
     document.body.classList.remove(...BODY_CLASSES);
     for (const name of BODY_FLAGS) flag.set(name, false);
     // Messages carry the patched template (copy / branch in the action row): reload so they

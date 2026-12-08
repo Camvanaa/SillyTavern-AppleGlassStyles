@@ -1,6 +1,6 @@
 // Phone message actions use the shared labelled menu. Original buttons stay in place:
 // extensions and ST keep receiving their own delegated click events.
-import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT23';
 
 let cleanup = null;
 const icons = [
@@ -55,7 +55,7 @@ export function mount() {
     chat.addEventListener('click', click, true);
     chat.addEventListener('scroll', close, { passive: true });
     cleanup = () => {
-        close();
+        if (document.getElementById('ag2-message-actions')) closeMenu({ instant: true, restoreFocus: false });
         chat.removeEventListener('click', click, true);
         chat.removeEventListener('scroll', close);
         for (const [anchor, values] of attrs) ['aria-haspopup', 'aria-expanded'].forEach((name, i) => {

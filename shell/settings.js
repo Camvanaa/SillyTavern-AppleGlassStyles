@@ -19,14 +19,14 @@
 // the sheet below the head (same CSS variables as the window). Drag the grabber / head down
 // to dismiss.
 
-import { ctx, h, guard, closeSelect2s, toggleDrawer, SET_PANELS, pageOfPanel, isPhone, thumb, personaAvatar, nativeSelectOpen, tavernHelperModalOpen, paintRanges, paintOneRange, current, flag, MOTION, reducedMotion } from './util.js?v=20261204TT22';
+import { ctx, h, guard, closeSelect2s, toggleDrawer, SET_PANELS, pageOfPanel, isPhone, thumb, personaAvatar, nativeSelectOpen, tavernHelperModalOpen, paintRanges, paintOneRange, current, flag, MOTION, reducedMotion, rubberband, projectMomentum, tryCapture, tryRelease, releaseDuration } from './util.js?v=20261204TT23';
 // linked to the running shell? (util.current)
-export { SHELL } from './util.js?v=20261204TT22';
-import { icon } from './icons.js?v=20261204TT22';
-import { local, appearance, setAppearance, systemSolid, ACCENTS, READ_SIZE, READ_WIDTH } from './store.js?v=20261204TT22';
-import { isMenuOpen } from './menu.js?v=20261204TT22';
-import { renderUpdates } from './updates.js?v=20261204TT22';
-import { isTauri, renderTauriSettings } from './tauri-settings.js?v=20261204TT22';
+export { SHELL } from './util.js?v=20261204TT23';
+import { icon } from './icons.js?v=20261204TT23';
+import { local, appearance, setAppearance, systemSolid, ACCENTS, READ_SIZE, READ_WIDTH } from './store.js?v=20261204TT23';
+import { isMenuOpen } from './menu.js?v=20261204TT23';
+import { renderUpdates } from './updates.js?v=20261204TT23';
+import { isTauri, renderTauriSettings } from './tauri-settings.js?v=20261204TT23';
 
 const PAGES = [
     { id: 'api', name: '连接', icon: 'plug', tile: 'green', group: 0, lead: '选择 API 来源，填写地址、密钥和模型。' },
@@ -79,6 +79,7 @@ async function switchPanel(id, opened, valid) {
     return valid();
 }
 let closeTimer = 0;
+let settleTimer = 0;
 let opener = null;
 let version = '';
 let phoneMode = false; // the sheet form, fixed for one open (a width change closes it)
@@ -117,6 +118,22 @@ function dropExit({ reverse = false } = {}) {
         else a.cancel();
     }
     exitAnims = [];
+}
+
+function markSettled() {
+    clearTimeout(settleTimer);
+    settleTimer = 0;
+    if (root) root.dataset.ag2Settled = '';
+    if (dim) dim.dataset.ag2Settled = '';
+    for (const id of openPanels()) document.getElementById(id)?.setAttribute('data-ag2-settled', '');
+}
+
+function clearSettled() {
+    clearTimeout(settleTimer);
+    settleTimer = 0;
+    if (root) delete root.dataset.ag2Settled;
+    if (dim) delete dim.dataset.ag2Settled;
+    for (const id of Object.values(SET_PANELS)) document.getElementById(id)?.removeAttribute('data-ag2-settled');
 }
 
 function pageSurfaces() {
@@ -161,8 +178,46 @@ async function phoneMotion(kind, nodes, valid = () => true) {
     interrupted.clear();
     if (!phoneMode || !valid()) return;
     document.body.dataset.ag2SetMotion = kind;
-    if (reducedMotion()) return;
     if (document.hidden) return;
+    if (reducedMotion()) {
+        // [B1] Gentler reduced motion: drop slide translation, keep <=160ms opacity crossfade.
+        // For exit (`down` / `pop`), fade from live computed opacity and keep fill:forwards in
+        // `exitAnims` until the caller hides the sheet/drawer so nothing flashes back to 1.
+        const out = kind === 'down' || kind === 'pop';
+        const duration = out ? MOTION.exit : MOTION.dur;
+        const readOp = el => {
+            if (!out) return 0;
+            const v = parseFloat(getComputedStyle(el).opacity);
+            return Number.isFinite(v) ? v : 1;
+        };
+        const toOp = out ? 0 : 1;
+        const animations = nodes.map(node => node.animate(
+            [{ opacity: readOp(node) }, { opacity: toOp }],
+            { duration, easing: 'ease', fill: out ? 'forwards' : 'both' },
+        ));
+        if (dim && !dim.hidden && (kind === 'down' || kind === 'up')) {
+            animations.push(dim.animate(
+                [{ opacity: readOp(dim) }, { opacity: toOp }],
+                { duration, easing: 'ease', fill: out ? 'forwards' : 'both' },
+            ));
+        }
+        for (const a of animations) pageAnimations.add(a);
+        const detach = () => { for (const a of animations) pageAnimations.delete(a); };
+        const release = () => { for (const a of animations) { a.cancel(); pageAnimations.delete(a); } };
+        let timer = 0;
+        await Promise.race([
+            Promise.all(animations.map(a => a.finished.catch(() => {}))),
+            new Promise(resolve => { timer = setTimeout(resolve, duration + 160); }),
+        ]);
+        clearTimeout(timer);
+        if (out && valid()) {
+            detach();
+            exitAnims.push(...animations);
+        } else {
+            release();
+        }
+        return;
+    }
     const width = root?.getBoundingClientRect().width || innerWidth;
     const from = kind === 'up' ? `0 ${innerHeight}px` : kind === 'push' ? `${width}px 0` : kind === 'list' ? `${-width * .12}px 0` : '0 0';
     const to = kind === 'pop' ? `${width}px 0` : kind === 'down' ? `0 ${innerHeight}px` : '0 0';
@@ -387,7 +442,7 @@ let results = [];
 
 const loadSearch = async () => {
     if (!searchMod) {
-        const mod = current(await import('./search.js?v=20261204TT22'));
+        const mod = current(await import('./search.js?v=20261204TT23'));
         if (!mod) return null;
         mod.init(PAGES.map(({ id, name, lead }) => ({ id, name, lead })));
         searchMod = mod;
@@ -686,7 +741,10 @@ function updateNavStatus() {
     if (!version) fetchVersion();
     if (phoneMode) { // persona row (phone list, design 05)
         const me = root.querySelector('.ag2-set-me');
-        me.querySelector('img').src = thumb('persona', personaAvatar());
+        const meImg = me.querySelector('img');
+        meImg.dataset.ag2AvKeep = '1';
+        meImg.dataset.ag2AvName = ctx().name1 || '人设';
+        meImg.src = thumb('persona', personaAvatar());
         me.querySelector('.ag2-set-me-name').textContent = ctx().name1 || '人设';
     }
 }
@@ -731,9 +789,11 @@ export function open(page = null) {
         root.classList.toggle('ag2-set-phone', phone);
         root.dataset.level = 'list';
         opener = document.activeElement instanceof HTMLElement && !root.contains(document.activeElement) ? document.activeElement : null;
+        clearSettled();
         flag.set('ag2-set-open');
         dim.hidden = false;
         root.hidden = false;
+        settleTimer = setTimeout(markSettled, phone ? 420 : 340);
         clipDrawers(phone);
         window.addEventListener('keydown', onKey, true);
         window.addEventListener('resize', onResize);
@@ -778,11 +838,14 @@ async function listNow({ focus = false } = {}, valid) {
             const entering = phoneEntry;
             phoneEntry = false;
             if (entering) await phoneMotion('up', [root], valid);
-            if (valid()) document.body.dataset.ag2SetMotion = 'active';
+            if (valid()) {
+                document.body.dataset.ag2SetMotion = 'active';
+                markSettled();
+            }
         }
     } finally {
         switching--;
-        if (valid()) interrupted.clear();
+        if (valid()) { dropExit(); interrupted.clear(); }
     }
     if (!valid()) return;
     if (focus) (root.querySelector(`.ag2-set-nav [data-page="${was}"]`) || root.querySelector('.ag2-set-done'))?.focus({ preventScroll: true });
@@ -791,6 +854,7 @@ async function listNow({ focus = false } = {}, valid) {
 
 /** Phone sheet: drag the grabber / a head down to dismiss (both sheet and drawer follow). */
 const translated = new Set();
+let dragSheetH = 0;
 function sheetOffset(dy = null) {
     // `translate` is independent of the entry keyframe's transform. Write only the
     // two surfaces, not an inherited top variable that reflows every ST control.
@@ -799,14 +863,13 @@ function sheetOffset(dy = null) {
         if (dy == null) node.style.removeProperty('translate');
         else { translated.add(node); node.style.setProperty('translate', `0 ${dy}px`); }
     }
-    if (dy == null) { translated.clear(); document.body.style.removeProperty('--ag2-sheet-dy'); dim?.style.removeProperty('opacity'); }
+    if (dy == null) { translated.clear(); dragSheetH = 0; dim?.style.removeProperty('opacity'); }
     else {
-        document.body.style.setProperty('--ag2-sheet-dy', dy + 'px');
-        // the dim lightens with the distance the sheet has travelled
+        // the dim lightens with the distance the sheet has travelled (height cached at pointerdown)
         dim?.style.setProperty('opacity', String(dimAt(dy)));
     }
 }
-const dimAt = dy => Math.max(0, Math.min(1, 1 - dy / ((root?.getBoundingClientRect().height || innerHeight) || 1)));
+const dimAt = dy => Math.max(0, Math.min(1, 1 - dy / (dragSheetH || root?.getBoundingClientRect().height || innerHeight || 1)));
 function dragDismiss(handle) {
     handle?.addEventListener('pointerdown', e => {
         if (!isOpenNow || !phoneMode || !e.isPrimary || e.button > 0 || dragging
@@ -815,8 +878,10 @@ function dragDismiss(handle) {
         cancelPageMotion();
         interrupted.clear(); // the finger owns the position now
         activeDragCleanup?.(); // a new pointer takes over the current presentation position
+        dragSheetH = root.getBoundingClientRect().height || innerHeight;
         dragging = true;
         const pointerId = e.pointerId;
+        tryCapture(handle, pointerId);
         const y0 = e.clientY - startDy;
         const t0 = performance.now();
         let dy = startDy;
@@ -825,15 +890,16 @@ function dragDismiss(handle) {
         flag.set('ag2-sheet-drag');
         const move = ev => {
             if (ev.pointerId !== pointerId) return;
-            // upward past the rest position: rubber band (resistance grows), not a hard stop
+            // upward past the rest position: Apple rubber-band curve (asymptotic resistance)
             const raw = ev.clientY - y0;
-            dy = raw >= 0 ? raw : -Math.sqrt(-raw) * 2;
+            dy = raw >= 0 ? raw : rubberband(raw, Math.min(dragSheetH || 240, 240), 0.45);
             sheetOffset(dy);
             const now = performance.now();
             samples.push([now, ev.clientY]);
             while (samples.length > 2 && now - samples[0][0] > 100) samples.shift();
         };
         const cleanup = (keepPosition = false) => {
+            tryRelease(handle, pointerId);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', cancel);
@@ -848,14 +914,19 @@ function dragDismiss(handle) {
         const cancel = ev => { if (ev.pointerId === pointerId) cleanup(); };
         const up = ev => {
             if (ev.pointerId !== pointerId) return;
-            // Velocity of the release itself: the last ~100ms of this pointer's movement
-            // (a slow drag that ends in a flick dismisses; one that stops does not).
+            // Velocity of the release itself: last ~100ms + Apple deceleration projection.
             const now = performance.now();
             const s0 = samples.find(s => now - s[0] <= 100) || [now, ev.clientY];
             const v = (ev.clientY - s0[1]) / Math.max(16, now - s0[0]); // px/ms
-            const dismiss = dy > 120 || (dy > 16 && v > 0.11);
+            const sheetH = dragSheetH || innerHeight;
+            const projected = dy + projectMomentum(v);
+            const dismiss = dy > 16 && (
+                v > 0.11
+                || (projected > sheetH * 0.42 && v >= -0.15)
+                || (dy > Math.min(120, sheetH * 0.28) && v >= -0.2)
+            );
             cleanup(true);
-            settleDrag(dy, dismiss);
+            settleDrag(dy, dismiss, v);
         };
         activeDragCleanup = cleanup;
         window.addEventListener('pointermove', move);
@@ -865,24 +936,26 @@ function dragDismiss(handle) {
     });
 }
 
-function settleDrag(from, dismiss) {
-    if (document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        sheetOffset();
+function settleDrag(from, dismiss, v = 0) {
+    if (reducedMotion()) {
         flag.set('ag2-sheet-drag', false);
-        if (dismiss) close({ motion: false });
+        if (dismiss) close({ motion: true, keepDragOffset: true });
+        else sheetOffset();
         return;
     }
     const to = dismiss ? Math.max(from, innerHeight) : 0;
+    const dur = releaseDuration(Math.abs(to - from), v, MOTION.dur);
+    const easing = dismiss ? MOTION.sheet : ((from < -6 || Math.abs(v) > 0.45) ? MOTION.snap : MOTION.ease);
     let cancelled = false;
     sheetOffset(from);
     const start = performance.now();
     const animations = [...translated].map(node => node.animate(
         [{ translate: `0 ${from}px` }, { translate: `0 ${to}px` }],
-        { duration: MOTION.dur, easing: MOTION.ease, fill: 'forwards' },
+        { duration: dur, easing, fill: 'forwards' },
     ));
-    if (dim) animations.push(dim.animate([{ opacity: dimAt(from) }, { opacity: dismiss ? 0 : 1 }], { duration: MOTION.dur, easing: MOTION.ease, fill: 'forwards' }));
+    if (dim) animations.push(dim.animate([{ opacity: dimAt(from) }, { opacity: dismiss ? 0 : 1 }], { duration: dur, easing: MOTION.ease, fill: 'forwards' }));
     // One release timestamp for both surfaces, rather than each animation waiting for
-    // its first render opportunity before starting the 200ms clock.
+    // its first render opportunity before starting the clock.
     for (const animation of animations) animation.startTime = start;
     const cleanup = () => {
         cancelled = true;
@@ -896,7 +969,7 @@ function settleDrag(from, dismiss) {
     window.addEventListener('blur', cleanup);
     Promise.race([
         Promise.all(animations.map(animation => animation.finished)),
-        new Promise(resolve => setTimeout(resolve, 400)), // stalled animation clock (see phoneMotion)
+        new Promise(resolve => setTimeout(resolve, dur + 200)), // stalled animation clock (see phoneMotion)
     ]).then(() => {
         if (cancelled) return;
         cleanup();
@@ -935,13 +1008,20 @@ async function goNow(page, { focus = false } = {}, valid) {
             renderBody(page);
         }
         if (cur === page) renderAnchors(page);
-        if (valid()) watchSelects(p.panel ? document.getElementById(p.panel) : root.querySelector('.ag2-set-body'));
+        if (valid()) {
+            const pEl = p.panel ? document.getElementById(p.panel) : null;
+            if (pEl && root?.hasAttribute('data-ag2-settled')) pEl.setAttribute('data-ag2-settled', '');
+            watchSelects(pEl || root.querySelector('.ag2-set-body'));
+        }
         if (phoneMode && valid()) {
             const entering = phoneEntry;
             phoneEntry = false;
             if (entering) await phoneMotion('up', [root, ...openPanels().map(id => document.getElementById(id))], valid);
             else if (previous !== page) await phoneMotion('push', pageSurfaces(), valid);
-            if (valid()) document.body.dataset.ag2SetMotion = 'active';
+            if (valid()) {
+                document.body.dataset.ag2SetMotion = 'active';
+                markSettled();
+            }
         }
     } finally {
         switching--;
@@ -988,11 +1068,11 @@ export function sync(id, opened) {
     }, 450);
 }
 
-export async function close({ motion = true } = {}) {
+export async function close({ motion = true, keepDragOffset = false } = {}) {
     cancelPageMotion();
     stopSelects();
     closeSelect2s();
-    activeDragCleanup?.();
+    if (!keepDragOffset) activeDragCleanup?.();
     if (!isOpenNow) return;
     const ticket = ++intent, previousOpener = opener;
     opener = null;
@@ -1010,13 +1090,13 @@ export async function close({ motion = true } = {}) {
     if (phoneMode && motion && !phoneEntry) {
         await phoneMotion('down', [root, ...openPanels().map(id => document.getElementById(id))], () => ticket === intent && !isOpenNow && !!root);
         if (ticket !== intent || isOpenNow || !root) return;
-    } else if (!phoneMode && motion && !reducedMotion() && !document.hidden && !root.hidden) {
-        // The window used to vanish at once: fade it (with its ST page and the dim) and let it
-        // settle back to 0.985, 160ms — shorter than the 280ms entry (§7).
-        const o = { duration: 160, easing: MOTION.ease, fill: 'forwards' };
+    } else if (!phoneMode && motion && !document.hidden && !root.hidden) {
+        // Desktop close: 160ms fade+scale normally; 140ms opacity-only fade under reduced motion.
+        const rm = reducedMotion();
+        const o = { duration: rm ? MOTION.exit : 160, easing: rm ? 'ease' : MOTION.ease, fill: 'forwards' };
         dropExit();
         const mine = exitAnims = [
-            root.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: 0.985 }], o),
+            root.animate(rm ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, scale: 1 }, { opacity: 0, scale: 0.985 }], o),
             ...openPanels().map(id => document.getElementById(id)).filter(Boolean).map(n => n.animate([{ opacity: 1 }, { opacity: 0 }], o)),
             ...(dim ? [dim.animate([{ opacity: 1 }, { opacity: 0 }], o)] : []),
         ];
@@ -1043,6 +1123,8 @@ export async function close({ motion = true } = {}) {
         clearSelects(); // hidden now: cleanup cannot interrupt the exit animation
         clipDrawers(false);
         dropExit(); // drawers closed, window hidden: the faded state can go
+        sheetOffset();
+        clearSettled();
         interrupted.clear();
     }
     if (ticket === intent && !isOpenNow && previousOpener?.isConnected) previousOpener.focus({ preventScroll: true });
@@ -1061,6 +1143,8 @@ export function unmount() {
     intent++;
     searchSeq++;
     activeDragCleanup?.();
+    sheetOffset();
+    clearSettled();
     isOpenNow = false;
     clearTimeout(closeTimer);
     window.removeEventListener('keydown', onKey, true);
@@ -1075,7 +1159,6 @@ export function unmount() {
     try { const { eventSource } = ctx(); for (const [t, fn] of stEvents) eventSource.removeListener(t, fn); } catch { /* */ }
     stEvents.length = 0;
     flag.set('ag2-set-open', false); flag.set('ag2-sheet-drag', false);
-    document.body.style.removeProperty('--ag2-sheet-dy');
     delete document.body.dataset.ag2Set;
     clipDrawers(false);
     dim?.remove();
@@ -1122,10 +1205,18 @@ function focusItems() {
                 .some(r => r.name === el.name && r.form === el.form && r.checked && r !== el && inFocusDomain(r))))
         .sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
 }
+function firstFocusItem() {
+    for (const scope of focusScopes()) {
+        for (const el of scope.querySelectorAll(FOCUSABLE)) {
+            if (el.tabIndex >= 0 && !el.matches(':disabled') && inFocusDomain(el)) return el;
+        }
+    }
+    return root;
+}
 function ensureFocus() {
     if (!isOpenNow || switching || stLayerUp() || isMenuOpen()) return;
     if (inFocusDomain(document.activeElement)) return;
-    const next = inFocusDomain(lastFocus) ? lastFocus : focusItems()[0] || root;
+    const next = inFocusDomain(lastFocus) ? lastFocus : firstFocusItem();
     next?.focus({ preventScroll: true });
 }
 function onFocus(e) {
@@ -1251,7 +1342,7 @@ function renderLook(body) {
                     ${Object.entries(META_TEXT).map(([v, [n]]) => `<option value="${v}">${n}</option>`).join('')}
                 </select>${icon('chevron-down', 13)}</span>
             </div>
-            ${sw('reduced', '减少动态效果', '跟随系统设置；开启后关闭所有过渡和动画')}
+            ${sw('reduced', '减少动态效果', '跟随系统设置；开启后去掉位移与缩放，仅保留柔和淡入淡出')}
             ${sw('glass', '毛玻璃', GLASS_SUB)}
         </div>`;
     syncLook(body);
@@ -1260,6 +1351,9 @@ function renderLook(body) {
 /** Re-reads every control from its source (ST's controls / shell settings). */
 function syncLook(body = root?.querySelector('.ag2-set-body')) {
     if (!body || cur !== 'look') return;
+    // Read background image styles before mutating DOM attributes to avoid a forced style flush.
+    const custom = document.getElementById('bg_custom');
+    const src = [custom, document.getElementById('bg1')].map(el => el ? getComputedStyle(el).backgroundImage : 'none').find(v => v && v !== 'none') || 'none';
     const a = appearance();
     const style = Number($('#chat_display').val() ?? 0);
     for (const b of body.querySelectorAll('.ag2-sty')) b.setAttribute('aria-checked', String(Number(b.dataset.style) === style));
@@ -1285,8 +1379,6 @@ function syncLook(body = root?.querySelector('.ag2-set-body')) {
         ? '系统已开启“降低透明度”或“增强对比度”，已改用不透明材质' : GLASS_SUB;
     // current background (ST paints it on #bg1; a per-chat one on #bg_custom)
     const thumb = body.querySelector('.ag2-wallthumb');
-    const custom = document.getElementById('bg_custom');
-    const src = [custom, document.getElementById('bg1')].map(el => el ? getComputedStyle(el).backgroundImage : 'none').find(v => v && v !== 'none') || 'none';
     thumb.style.backgroundImage = src;
     const file = (src.match(/url\(["']?([^"')]+)["']?\)/) || [])[1] || '';
     let name = '';
@@ -1307,6 +1399,11 @@ function setSwitch(b, on, disabled) {
     b.disabled = !!disabled;
 }
 
+function popSelection(el) {
+    if (!el || reducedMotion() || document.hidden) return;
+    el.animate([{ scale: 0.94 }, { scale: 1.03, offset: 0.55 }, { scale: 1 }], { duration: 160, easing: MOTION.ease });
+}
+
 function onLookClick(e) {
     const t = e.target;
     const sty = t.closest('.ag2-sty');
@@ -1314,17 +1411,19 @@ function onLookClick(e) {
         // ST stores the value + saves on change; ../index.js applies the style class.
         $('#chat_display').val(sty.dataset.style).trigger('change');
         syncLook();
+        popSelection(sty.querySelector('.ag2-sty-th'));
         return;
     }
     const swatch = t.closest('.ag2-sw');
-    if (swatch) { setAppearance('accent', swatch.dataset.accent); syncLook(); return; }
+    if (swatch) { setAppearance('accent', swatch.dataset.accent); syncLook(); popSelection(swatch); return; }
     const scheme = t.closest('.ag2-sch');
-    if (scheme) { setAppearance('scheme', scheme.dataset.scheme); syncLook(); return; }
+    if (scheme) { setAppearance('scheme', scheme.dataset.scheme); syncLook(); popSelection(scheme.querySelector('.ag2-sch-th')); return; }
     if (t.closest('[data-act="bg"]')) { go('bg'); return; }
     const sw = t.closest('.ag2-switch');
     if (sw && !sw.disabled) {
         const on = sw.getAttribute('aria-checked') !== 'true';
         if (sw.dataset.k === 'reduced') {
+            markSettled(); // prevent live class flip from replaying Settings entrance animations
             $('#reduced_motion').prop('checked', on).trigger('input'); // ST listens on input
         } else if (sw.dataset.k === 'glass') {
             $('#fast_ui_mode').prop('checked', !on).trigger('change'); // 毛玻璃 = !fast_ui_mode

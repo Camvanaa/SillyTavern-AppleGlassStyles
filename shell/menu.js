@@ -13,9 +13,20 @@
 // nodes stop mousedown propagation), Esc (capture, stopped so ST's own Esc logic
 // doesn't also run — §8 order), resize and blur. Arrow keys move focus.
 
-import { icon } from './icons.js?v=20261204TT22';
+import { icon } from './icons.js?v=20261204TT23';
+import { MOTION, reducedMotion, flag } from './util.js?v=20261204TT23';
 
 let current = null;
+const leaving = new Set();
+
+function flushLeaving() {
+    for (const item of leaving) {
+        clearTimeout(item.timer);
+        try { item.anim?.cancel(); } catch { /* */ }
+        item.el.remove();
+    }
+    leaving.clear();
+}
 
 /** Position a fixed popover around an anchor, preferring the requested side and
  * falling back to the opposite side before clamping both axes to the viewport. */
@@ -63,18 +74,52 @@ export function positionPopover(el, anchor, { side = 'bottom', gap = 6 } = {}) {
     return { x, y, width: mw, height: mh };
 }
 
-export function closeMenu() {
+export function closeMenu({ instant = false, restoreFocus = true } = {}) {
+    if (instant) flushLeaving();
     if (!current) return false;
     const c = current;
     current = null;
-    c.el.remove();
     document.removeEventListener('pointerdown', c.onDown, true);
     document.removeEventListener('keydown', c.onKey, true);
     window.removeEventListener('resize', c.onClose);
     window.removeEventListener('blur', c.onClose);
     c.anchor?.setAttribute?.('aria-expanded', 'false');
     try { c.opt.onClose?.(); } catch { /* ignore */ }
-    if (c.restoreFocus && document.activeElement?.closest?.('.ag2-menu') == null) c.restoreFocus.focus?.({ preventScroll: true });
+    if (restoreFocus && c.restoreFocus && document.activeElement?.closest?.('.ag2-menu') == null) c.restoreFocus.focus?.({ preventScroll: true });
+
+    const el = c.el;
+    if (instant || document.hidden || flag.has('ag2-instant') || !el.isConnected) {
+        el.remove();
+        return true;
+    }
+    // Capture current computed state so closing mid-open smoothly reverses from live opacity/scale.
+    const cs = getComputedStyle(el);
+    const fromOp = cs.opacity || '1';
+    const fromTr = cs.transform && cs.transform !== 'none' ? cs.transform : 'none';
+    const rm = reducedMotion();
+    if (el.id === 'ag2-message-actions') el.classList.add('ag2-msg-menu');
+    el.removeAttribute('id');
+    el.removeAttribute('role');
+    el.classList.remove('ag2-menu');
+    el.classList.add('ag2-menu-out');
+    el.setAttribute('aria-hidden', 'true');
+    el.inert = true;
+    el.style.pointerEvents = 'none';
+    const dur = Math.min(120, MOTION.exit);
+    const anim = el.animate(
+        rm ? [{ opacity: fromOp }, { opacity: 0 }] : [{ opacity: fromOp, transform: fromTr }, { opacity: 0, transform: 'scale(0.96)' }],
+        { duration: dur, easing: rm ? 'ease' : MOTION.ease, fill: 'forwards' },
+    );
+    const entry = { el, anim, timer: 0 };
+    const cleanup = () => {
+        if (!leaving.has(entry)) return;
+        leaving.delete(entry);
+        clearTimeout(entry.timer);
+        el.remove();
+    };
+    leaving.add(entry);
+    entry.timer = setTimeout(cleanup, dur + 80);
+    anim.finished.then(cleanup, cleanup);
     return true;
 }
 
@@ -83,7 +128,7 @@ export function isMenuOpen() {
 }
 
 export function openMenu(anchor, items, opt = {}) {
-    closeMenu();
+    closeMenu({ instant: true });
     const host = opt.host || document.getElementById('ag2-shell') || document.body;
     const el = document.createElement('div');
     el.className = 'ag2-menu' + (opt.className ? ' ' + opt.className : '');
@@ -137,7 +182,7 @@ export function openMenu(anchor, items, opt = {}) {
     x = Math.min(Math.max(8, x), innerWidth - mw - 8);
     el.style.left = Math.round(x) + 'px';
     el.style.top = Math.round(y) + 'px';
-    // ag2-pop scales from the trigger's side, not from the menu's centre
+    // Popover scales from the trigger's side, not from the menu's centre
     el.style.transformOrigin = `${Math.round(Math.min(Math.max(px - x, 0), mw))}px ${py > y + mh / 2 ? mh : 0}px`;
     // a label cut by the ellipsis keeps its full text on hover
     for (const l of el.querySelectorAll('.ag2-menu-label')) if (l.scrollWidth > l.clientWidth + 1) l.title = l.textContent;
@@ -152,9 +197,9 @@ export function openMenu(anchor, items, opt = {}) {
             if (extra.some(x => x.contains(e.target))) return;
             closeMenu();
         },
-        onClose: () => closeMenu(),
+        onClose: () => closeMenu({ instant: true }),
         onKey: e => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(); return; }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu({ instant: true }); return; }
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault(); e.stopPropagation();
                 const list = [...el.querySelectorAll('.ag2-menu-item:not(:disabled)')];

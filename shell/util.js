@@ -8,7 +8,7 @@ import {
     is_send_press, isChatSaving, getThumbnailUrl, user_avatar, online_status,
 } from '../../../../../script.js';
 import { openGroupById, openGroupChat, deleteGroupChatByName, is_group_generating } from '../../../../group-chats.js';
-import { local } from './store.js?v=20261204TT22';
+import { local } from './store.js?v=20261204TT23';
 
 export { doNavbarIconClick, getCurrentChatId, newAssistantChat };
 
@@ -115,6 +115,81 @@ export function clip(text, max) {
     return parts.length > max ? parts.slice(0, max).join('') + '…' : s;
 }
 
+const PREFIX_RE = /^(dr|mr|mrs|ms|prof)\.?$/i;
+const SUFFIX_RE = /^(jr|sr|ii|iii|iv|v|phd|md|dds|esq)\.?$/i;
+const CJK_OR_EMOJI_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}]/u;
+function firstCluster(s) {
+    if (!s) return '';
+    if (graphemes) { for (const g of graphemes.segment(s)) return g.segment; }
+    return Array.from(s)[0] || '';
+}
+/** Grapheme-safe avatar initials fallback (break-ui): strips titles/suffixes (Dr/Jr/III/PhD…),
+ *  never splits ZWJ/surrogate emoji, handles CJK / Latin / empty names cleanly. */
+export function initials(name) {
+    const s = String(name ?? '').trim();
+    if (!s) return '?';
+    const first = firstCluster(s);
+    if (CJK_OR_EMOJI_RE.test(first)) return first;
+    const words = s.split(/\s+/).filter(Boolean);
+    while (words.length > 1 && PREFIX_RE.test(words[0])) words.shift();
+    while (words.length > 1 && SUFFIX_RE.test(words[words.length - 1])) words.pop();
+    const a = firstCluster(words[0]);
+    if (words.length === 1) return a.toUpperCase();
+    const b = firstCluster(words[words.length - 1]);
+    if (CJK_OR_EMOJI_RE.test(b)) return a.toUpperCase();
+    return (a + b).toUpperCase();
+}
+const AV_TINTS = ['blue', 'indigo', 'purple', 'pink', 'orange', 'green', 'teal', 'graphite'];
+export function avatarTint(name) {
+    const s = String(name ?? '');
+    let hv = 0;
+    for (let i = 0; i < s.length; i++) hv = ((hv << 5) - hv + s.charCodeAt(i)) | 0;
+    return AV_TINTS[Math.abs(hv) % AV_TINTS.length];
+}
+/** Capture-phase broken-avatar handler: swaps failed shell avatar <img>s to an initials badge
+ *  at identical dimensions (zero CLS) and restores reused persona <img>s if a later src loads. */
+export function installAvatarFallback() {
+    const onErr = e => {
+        const img = e.target;
+        if (!(img instanceof HTMLImageElement) || !img.hasAttribute('data-ag2-av-name')) return;
+        const name = img.getAttribute('data-ag2-av-name') || '';
+        const text = initials(name);
+        const tint = avatarTint(name);
+        if (img.hasAttribute('data-ag2-av-keep')) {
+            img.dataset.ag2AvBroken = '1';
+            let fb = img.nextElementSibling;
+            if (!fb?.classList.contains('ag2-av-fallback')) {
+                fb = document.createElement('span');
+                fb.className = (img.className ? img.className + ' ' : '') + 'ag2-av-fallback';
+                fb.setAttribute('aria-hidden', 'true');
+                img.after(fb);
+            }
+            fb.dataset.ag2Tint = tint;
+            fb.textContent = text;
+            return;
+        }
+        const fb = document.createElement('span');
+        fb.className = (img.className ? img.className + ' ' : '') + 'ag2-av-fallback';
+        fb.dataset.ag2Tint = tint;
+        fb.setAttribute('aria-hidden', 'true');
+        fb.textContent = text;
+        img.replaceWith(fb);
+    };
+    const onLoad = e => {
+        const img = e.target;
+        if (!(img instanceof HTMLImageElement) || !img.dataset.ag2AvBroken) return;
+        delete img.dataset.ag2AvBroken;
+        const next = img.nextElementSibling;
+        if (next?.classList.contains('ag2-av-fallback')) next.remove();
+    };
+    document.addEventListener('error', onErr, true);
+    document.addEventListener('load', onLoad, true);
+    return () => {
+        document.removeEventListener('error', onErr, true);
+        document.removeEventListener('load', onLoad, true);
+    };
+}
+
 const numFmt = typeof Intl !== 'undefined' ? new Intl.NumberFormat('zh-CN') : null;
 /** 1284 → “1,284”; anything that is not a finite number is returned as text. */
 export const fmtNum = n => (Number.isFinite(Number(n)) && String(n).trim() !== '' && numFmt ? numFmt.format(Number(n)) : String(n ?? ''));
@@ -156,10 +231,12 @@ export const SET_PANELS = {
 };
 export const pageOfPanel = id => Object.keys(SET_PANELS).find(k => SET_PANELS[k] === id) || null;
 /** The desktop layout (and so the settings window) applies at ≥1001px. */
-export const isDesktop = () => window.matchMedia('(min-width: 1001px)').matches;
+const desktopMq = window.matchMedia('(min-width: 1001px)');
+export const isDesktop = () => desktopMq.matches;
 /** Phone layout (§5.9, §4): width only (≤1000px, ST's mobile-styles breakpoint), never the UA. */
 export const PHONE_MQ = '(max-width: 1000px)';
-export const isPhone = () => window.matchMedia(PHONE_MQ).matches;
+const phoneMq = window.matchMedia(PHONE_MQ);
+export const isPhone = () => phoneMq.matches;
 
 // ---------------------------------------------------------------- lazy modules
 /** This copy of the shell. Each lazily imported module re-exports it from its own import. */
@@ -186,7 +263,7 @@ let phoneLoading = null;
 export const phoneModule = () => phoneMod;
 export async function loadPhone() {
     if (!phoneMod) {
-        phoneLoading ||= import('./phone.js?v=20261204TT22').then(current);
+        phoneLoading ||= import('./phone.js?v=20261204TT23').then(current);
         try { phoneMod = await phoneLoading; } finally { phoneLoading = null; }
     }
     return phoneMod;
@@ -199,7 +276,7 @@ export const settingsModule = () => setMod;
 /** Imports settings.js (once) without opening the window — the palette searches its index. */
 export async function loadSettings() {
     if (!setMod) {
-        setLoading ||= import('./settings.js?v=20261204TT22').then(current);
+        setLoading ||= import('./settings.js?v=20261204TT23').then(current);
         try { setMod = await setLoading; } finally { setLoading = null; }
     }
     return setMod;
@@ -234,7 +311,7 @@ let inspLoading = null;
 export const inspectorModule = () => inspMod;
 export async function loadInspector() {
     if (!inspMod) {
-        inspLoading ||= import('./inspector.js?v=20261204TT22').then(current);
+        inspLoading ||= import('./inspector.js?v=20261204TT23').then(current);
         try { inspMod = await inspLoading; } finally { inspLoading = null; }
     }
     if (inspMod && document.body.classList.contains('ag2')) inspMod.mount();
@@ -243,18 +320,71 @@ export async function loadInspector() {
 export const isInspectorOpen = () => !!document.getElementById(INSP_ID)?.classList.contains('openDrawer');
 
 // ---------------------------------------------------------------- motion (§7)
-export const reducedMotion = () => document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-const tokenMs = (name, fallback) => {
-    const v = parseFloat(getComputedStyle(document.body).getPropertyValue(name));
-    return Number.isFinite(v) && v > 0 ? v : fallback;
-};
-/** The CSS motion tokens for WAAPI: durations read live, curves as in §0. */
+const reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+export const reducedMotion = () => document.body.classList.contains('reduced-motion') || reducedMq.matches;
+let motionCache = null;
+export function invalidateMotion() { motionCache = null; }
+reducedMq.addEventListener?.('change', invalidateMotion);
+function readMotion() {
+    const rm = reducedMotion();
+    if (motionCache && motionCache.rm === rm) return motionCache;
+    const cs = getComputedStyle(document.body);
+    const ms = (name, fb) => {
+        const v = parseFloat(cs.getPropertyValue(name));
+        return Number.isFinite(v) && v > 0 ? v : fb;
+    };
+    motionCache = {
+        rm,
+        panel: ms('--ag2-dur-panel', 280),
+        dur: ms('--ag2-dur', 200),
+        exit: ms('--ag2-dur-exit', 150),
+        press: ms('--ag2-dur-press', 90),
+        hover: ms('--ag2-dur-hover', 120),
+    };
+    return motionCache;
+}
+/** The CSS motion tokens for WAAPI: cached per reduced-motion state (no per-call getComputedStyle). */
 export const MOTION = {
-    get panel() { return tokenMs('--ag2-dur-panel', 280); },
-    get dur() { return tokenMs('--ag2-dur', 200); },
-    ease: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    get panel() { return readMotion().panel; },
+    get dur() { return readMotion().dur; },
+    get exit() { return readMotion().exit; },
+    get press() { return readMotion().press; },
+    get hover() { return readMotion().hover; },
+    ease: 'cubic-bezier(0.23, 1, 0.32, 1)',
+    move: 'cubic-bezier(0.77, 0, 0.175, 1)',
     sheet: 'cubic-bezier(0.32, 0.72, 0, 1)',
+    snap: 'cubic-bezier(0.22, 1.08, 0.36, 1)',
 };
+
+/** Apple hyperbolic rubber-band curve for overscrolling past a sheet's resting edge.
+ *  At dim=240, c=0.45, -100px raw drag maps to -37.9px (smooth asymptotic resistance). */
+export function rubberband(overshoot, dim = 240, c = 0.45) {
+    if (!overshoot || dim <= 0) return 0;
+    const abs = Math.abs(overshoot);
+    return Math.sign(overshoot) * (abs * dim * c) / (dim + c * abs);
+}
+
+/** Apple UIScrollView deceleration projection: velocity in px/ms → extra travel in px. */
+export function projectMomentum(vPxPerMs, d = 0.998) {
+    return (vPxPerMs * d) / (1 - d);
+}
+
+/** Safe pointer capture helpers (synthetic test PointerEvents throw NotFoundError). */
+export function tryCapture(el, pointerId) {
+    try { el?.setPointerCapture?.(pointerId); } catch { /* synthetic event */ }
+}
+export function tryRelease(el, pointerId) {
+    try { if (el?.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId); } catch { /* */ }
+}
+
+/** Velocity-scaled release duration (140–260ms) so brisk flicks settle crisply. */
+export function releaseDuration(dist, vPxPerMs, base = MOTION.dur) {
+    const speed = Math.abs(vPxPerMs);
+    if (speed > 0.35 && dist > 0) {
+        return Math.max(140, Math.min(260, Math.round(dist / Math.max(speed * 1.15, 0.8))));
+    }
+    return Math.max(140, Math.min(260, base));
+}
 /** Resolves after two frames (or 100ms in a window that stops drawing). */
 export const twoFrames = () => new Promise(resolve => {
     const t = setTimeout(resolve, 100);
@@ -309,20 +439,30 @@ export function slideSheld(change) {
     const box = n => `${n.offsetLeft} ${n.offsetWidth}`; // layout box, without the translate
     const before = nodes.map(([n]) => [box(n), n.getBoundingClientRect()]);
     change();
-    const at = (r, edge) => (edge === 'l' ? r.left : edge === 'r' ? r.right : r.left + r.width / 2);
+    // Phase 1 (read): find nodes whose layout box actually changed.
+    const moved = [];
     nodes.forEach(([n, edge], i) => {
         const [box0, a] = before[i];
-        if (box(n) === box0) return;
+        if (box(n) !== box0) moved.push([n, edge, a]);
+    });
+    if (!moved.length) return;
+    // Phase 2 (write): cancel prior FLIP animations together before reading final rects.
+    for (const [n] of moved) {
         stageAnims.get(n)?.cancel();
         stageAnims.delete(n);
-        const b = n.getBoundingClientRect();
-        if (!a.width || !b.width) return; // shown or hidden by the change: nothing to carry
+    }
+    // Phase 3 (read): batch all target rects in one layout pass, then animate.
+    const at = (r, edge) => (edge === 'l' ? r.left : edge === 'r' ? r.right : r.left + r.width / 2);
+    const plan = moved.map(([n, edge, a]) => [n, edge, a, n.getBoundingClientRect()]);
+    const duration = MOTION.panel;
+    for (const [n, edge, a, b] of plan) {
+        if (!a.width || !b.width) continue; // shown or hidden by the change: nothing to carry
         const dx = Math.round(at(a, edge) - at(b, edge));
-        if (Math.abs(dx) < 1) return;
-        const anim = n.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: MOTION.panel, easing: MOTION.sheet });
+        if (Math.abs(dx) < 1) continue;
+        const anim = n.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration, easing: MOTION.sheet });
         stageAnims.set(n, anim);
         anim.finished.then(() => { if (stageAnims.get(n) === anim) stageAnims.delete(n); }, () => {});
-    });
+    }
 }
 
 /** Sidebar collapse / expand: FLIP for #sheld, and a lighter blur while the glass moves. */
@@ -358,14 +498,44 @@ export async function setInspector(want, { persist = true } = {}) {
     if (persist && isDesktop()) local.set('inspector', want ? 'open' : 'closed');
     if (want) {
         if (closing) {
-            // re-opened while sliding out: turn the slide around from where it is
-            const { anim } = closing;
+            // Re-opened while closing: capture live presentation state, cancel close & clear any
+            // drag inline offsets, then animate back to rest under `opening` ownership so rapid
+            // consecutive toggles never leave stuck inline translate/opacity or competing WAAPI.
+            const phone = !isDesktop();
+            const rm = reducedMotion();
+            const dimEl = document.getElementById('ag2-insp-dim');
+            const liveTr = getComputedStyle(p).translate;
+            const liveOp = parseFloat(getComputedStyle(p).opacity);
+            const liveDimOp = dimEl && !dimEl.hidden ? parseFloat(getComputedStyle(dimEl).opacity) : null;
+            const { anim: oldAnim, dimAnim: oldDim } = closing;
             closing = closeFlight = null; // that close is over (it returns without closing ST's drawer)
+            oldAnim?.cancel();
+            oldDim?.cancel();
+            p.style.removeProperty('translate');
+            dimEl?.style.removeProperty('opacity');
             slideSheld(() => flag.set('ag2-insp-closing', false));
-            if (moveless()) anim.cancel();
-            else {
-                anim.reverse();
-                anim.finished.then(() => anim.cancel(), () => {});
+            if (!flag.has('ag2-instant') && !document.hidden) {
+                if (opening) { opening.anim?.cancel(); opening.dimAnim?.cancel(); opening = null; }
+                const dur = MOTION.dur;
+                let anim, dimAnim = null;
+                if (rm) {
+                    const op0 = Number.isFinite(liveOp) ? liveOp : 0;
+                    anim = p.animate([{ opacity: op0 }, { opacity: 1 }], { duration: dur, easing: 'ease' });
+                    if (phone && dimEl && !dimEl.hidden) {
+                        const d0 = Number.isFinite(liveDimOp) ? liveDimOp : 0;
+                        dimAnim = dimEl.animate([{ opacity: d0 }, { opacity: 1 }], { duration: dur, easing: 'ease' });
+                    }
+                } else {
+                    const from = liveTr && liveTr !== 'none' ? liveTr : (phone ? '0 100%' : 'calc(100% + 24px) 0');
+                    anim = p.animate([{ translate: from }, { translate: '0 0' }], { duration: dur, easing: MOTION.sheet });
+                    if (phone && dimEl && !dimEl.hidden) {
+                        const d0 = Number.isFinite(liveDimOp) ? liveDimOp : 0;
+                        dimAnim = dimEl.animate([{ opacity: d0 }, { opacity: 1 }], { duration: dur, easing: MOTION.sheet });
+                    }
+                }
+                const me = opening = { anim, dimAnim };
+                const clear = () => { if (opening === me) opening = null; };
+                anim.finished.then(clear, clear);
             }
         } else if (closeFlight) {
             await closeFlight; // slid out already: let ST finish closing, then a normal open
@@ -375,21 +545,63 @@ export async function setInspector(want, { persist = true } = {}) {
         return true;
     }
     if (closing || closeFlight) return true; // already on its way out
+    return runInspectorClose(p);
+}
+
+async function runInspectorClose(p, { fromDy = null, velocity = 0 } = {}) {
+    if (closing || closeFlight) return true;
     const flight = (async () => {
         let lastExit = null;
-        if (p.classList.contains('openDrawer') && flag.has('ag2-insp-open') && !moveless()) {
-            // Exit (DESIGN §7, choreograph): the chat takes the room at once (FLIP) while the
-            // panel slides out — right on desktop, down on phones — shorter than the 280ms
-            // entry. ST closes the drawer after it: the panel keeps its open styling till gone.
-            const anim = p.animate([{ translate: '0 0' }, { translate: isDesktop() ? 'calc(100% + 24px) 0' : '0 100%' }],
-                { duration: MOTION.dur, easing: MOTION.sheet, fill: 'forwards' });
-            const me = closing = { anim };
+        let lastDimExit = null;
+        const dimEl = document.getElementById('ag2-insp-dim');
+        if (p.classList.contains('openDrawer') && flag.has('ag2-insp-open') && !flag.has('ag2-instant') && !document.hidden) {
+            // Exit (DESIGN §7, choreograph): under reduced motion, fade out gently (opacity only,
+            // <=160ms, zero translation); otherwise slide out while the chat takes its room (FLIP).
+            if (opening) { opening.anim?.cancel(); opening.dimAnim?.cancel(); opening = null; }
+            const phone = !isDesktop();
+            let anim, dimAnim = null, dur;
+            if (reducedMotion()) {
+                dur = MOTION.exit;
+                const rawOp = parseFloat(getComputedStyle(p).opacity);
+                const fromOp = Number.isFinite(rawOp) ? rawOp : 1;
+                anim = p.animate([{ opacity: fromOp }, { opacity: 0 }], { duration: dur, easing: 'ease', fill: 'forwards' });
+                if (phone && dimEl && !dimEl.hidden) {
+                    const rawDOp = parseFloat(getComputedStyle(dimEl).opacity);
+                    const dOp = Number.isFinite(rawDOp) ? rawDOp : 1;
+                    dimAnim = dimEl.animate([{ opacity: dOp }, { opacity: 0 }], { duration: dur, easing: 'ease', fill: 'forwards' });
+                }
+            } else {
+                const liveTr = fromDy != null ? `0 ${fromDy}px` : getComputedStyle(p).translate;
+                const from = liveTr && liveTr !== 'none' ? liveTr : '0 0';
+                const h = p.offsetHeight || window.innerHeight;
+                dur = MOTION.dur;
+                let fromDimOp = 1;
+                if (phone) {
+                    const y = fromDy != null ? fromDy : (parseFloat(from.split(' ')[1]) || 0);
+                    const rem = Math.max(0, h - Math.max(0, y));
+                    dur = fromDy != null
+                        ? releaseDuration(rem, velocity, MOTION.dur)
+                        : (y > 0 && h > 0 ? Math.max(90, Math.round(MOTION.dur * Math.max(0.25, 1 - y / h))) : MOTION.dur);
+                    fromDimOp = dimEl ? (parseFloat(getComputedStyle(dimEl).opacity) || 0) : 0;
+                }
+                anim = p.animate([{ translate: from }, { translate: phone ? '0 100%' : 'calc(100% + 24px) 0' }],
+                    { duration: dur, easing: MOTION.sheet, fill: 'forwards' });
+                dimAnim = phone && dimEl && !dimEl.hidden
+                    ? dimEl.animate([{ opacity: fromDimOp }, { opacity: 0 }], { duration: dur, easing: MOTION.sheet, fill: 'forwards' })
+                    : null;
+                // WAAPI now owns presentation; drop any inline drag offsets immediately so an early
+                // interrupt or cancel can never leave the sheet stuck mid-screen.
+                p.style.removeProperty('translate');
+                dimEl?.style.removeProperty('opacity');
+            }
+            const me = closing = { anim, dimAnim };
             slideSheld(() => flag.set('ag2-insp-closing'));
             let done = true;
-            await Promise.race([anim.finished, new Promise(r => setTimeout(r, MOTION.dur + 200))]).catch(() => { done = false; });
+            await Promise.race([anim.finished, new Promise(r => setTimeout(r, dur + 200))]).catch(() => { done = false; });
             if (closing !== me || !done) return false; // re-opened (reversed) or torn down
             closing = null;
             lastExit = anim; // fill: forwards keeps it off screen until ST hides it
+            lastDimExit = dimAnim;
         }
         try {
             await toggleDrawer(INSP_ID, false);
@@ -397,6 +609,9 @@ export async function setInspector(want, { persist = true } = {}) {
             // ST's class flip has run the drawer observer (a microtask): the panel is
             // display:none now, so dropping the off-screen translate cannot flash it back
             lastExit?.cancel();
+            lastDimExit?.cancel();
+            p.style.removeProperty('translate');
+            if (dimEl) { dimEl.style.removeProperty('opacity'); dimEl.hidden = true; }
             slideSheld(() => flag.set('ag2-insp-closing', false)); // no-op unless ST kept it open
         }
         restoreInspectorPin();
@@ -410,13 +625,55 @@ export async function setInspector(want, { persist = true } = {}) {
     }
     return true;
 }
-let closing = null;     // { anim } while the inspector slides out (reversible)
+
+let opening = null;     // { anim, dimAnim } while the inspector enters
+let closing = null;     // { anim, dimAnim } while the inspector slides out (reversible)
 let closeFlight = null; // the whole close, slide + ST closing the drawer
-/** Shell teardown: drop a running exit slide. */
+
+/** Interruptible WAAPI entrance: translate normally, calm opacity fade under reduced motion. */
+export function animateInspectorOpen(p) {
+    if (!p || flag.has('ag2-instant') || document.hidden || flag.has('ag2-insp-boot')) return;
+    if (opening) { opening.anim?.cancel(); opening.dimAnim?.cancel(); opening = null; }
+    const phone = !isDesktop();
+    const rm = reducedMotion();
+    const dur = rm ? MOTION.dur : MOTION.panel;
+    const easing = rm ? 'ease' : MOTION.sheet;
+    const anim = rm
+        ? p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing })
+        : p.animate([{ translate: phone ? '0 100%' : '16px 0' }, { translate: '0 0' }], { duration: dur, easing });
+    const dimEl = phone ? document.getElementById('ag2-insp-dim') : null;
+    const dimAnim = dimEl && !dimEl.hidden
+        ? dimEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing })
+        : null;
+    const me = opening = { anim, dimAnim };
+    const clear = () => { if (opening === me) opening = null; };
+    anim.finished.then(clear, clear);
+}
+
+/** Hands the inspector sheet to a live pointer drag, returning its current visual Y offset. */
+export function grabInspectorForDrag(p) {
+    if (!p) return 0;
+    const dy = parseFloat(getComputedStyle(p).translate.split(' ')[1]) || 0;
+    if (opening) { opening.anim?.cancel(); opening.dimAnim?.cancel(); opening = null; }
+    if (closing) { closing.anim?.cancel(); closing.dimAnim?.cancel(); closing = closeFlight = null; flag.set('ag2-insp-closing', false); }
+    return dy;
+}
+
+/** Completes a phone inspector pull-to-dismiss gesture with velocity handoff. */
+export function dismissInspectorFromDrag(p, fromDy, velocity) {
+    if (!p) return Promise.resolve(false);
+    return runInspectorClose(p, { fromDy, velocity });
+}
+
+/** Shell teardown: drop any running open/exit slide. */
 export function resetInspectorMotion() {
-    closing?.anim.cancel();
-    closing = closeFlight = null;
+    if (opening) { opening.anim?.cancel(); opening.dimAnim?.cancel(); }
+    if (closing) { closing.anim?.cancel(); closing.dimAnim?.cancel(); }
+    opening = closing = closeFlight = null;
+    document.getElementById(INSP_ID)?.style.removeProperty('translate');
+    document.getElementById('ag2-insp-dim')?.style.removeProperty('opacity');
     flag.set('ag2-insp-closing', false);
+    flag.set('ag2-sheet-drag', false);
 }
 
 // ---------------------------------------------------------------- command palette (§5.7)
@@ -431,7 +688,7 @@ export const paletteModule = () => palMod;
 /** Opens the ⌘K palette; palette.js is imported on first use only (not at cold start). */
 export async function openPalette(opt = {}) {
     if (!palMod) {
-        palLoading ||= import('./palette.js?v=20261204TT22').then(current);
+        palLoading ||= import('./palette.js?v=20261204TT23').then(current);
         try { palMod = await palLoading; } finally { palLoading = null; }
     }
     if (!palMod || !document.body.classList.contains('ag2')) return false; // stale, or shell torn down meanwhile

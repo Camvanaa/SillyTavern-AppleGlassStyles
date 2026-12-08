@@ -1,5 +1,5 @@
 // Compact phone preset actions; dispatch to the existing controls without moving them.
-import { openMenu, closeMenu } from './menu.js?v=20261204TT22';
+import { openMenu, closeMenu } from './menu.js?v=20261204TT23';
 
 let cleanup = null;
 export function mount() {
@@ -39,7 +39,7 @@ export function mount() {
     native.append(button);
     native.closest('#openai_api-presets').classList.add('ag2-preset-enhanced');
     cleanup = () => {
-        if (document.getElementById('ag2-preset-menu')) closeMenu();
+        if (document.getElementById('ag2-preset-menu')) closeMenu({ instant: true, restoreFocus: false });
         button.removeEventListener('click', show);
         button.remove();
         native.closest('#openai_api-presets')?.classList.remove('ag2-preset-enhanced');

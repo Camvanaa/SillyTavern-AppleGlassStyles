@@ -90,10 +90,10 @@ export const systemSolid = () => media('(prefers-reduced-transparency: reduce)')
 const THEME_COLOR = { dark: '#18181d', light: '#fafafc' };
 const themeMeta = () => document.querySelector('meta[name="theme-color"]');
 
-// Dark ⇄ light crossfades (a full-page brightness jump is harsh); never under reduced motion.
+// Dark ⇄ light crossfades (a full-page brightness jump is harsh). Pure opacity crossfade
+// (no spatial movement), so it stays gentle at 160ms under reduced motion (apple-design §14).
 function canFade() {
-    return typeof document.startViewTransition === 'function' && document.visibilityState === 'visible'
-        && !document.body.classList.contains('reduced-motion') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return typeof document.startViewTransition === 'function' && document.visibilityState === 'visible';
 }
 
 const setData = (b, k, v) => { if (b.dataset[k] !== v) b.dataset[k] = v; };

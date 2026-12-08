@@ -19,7 +19,7 @@ const NATIVE_CLASSES = ['bubblechat', 'documentstyle'];
 const THEME_NAMES = ['Apple Glass Dark', 'Apple Glass 2'];
 const AG2_THEME = 'Apple Glass 2';
 // Keep in sync with BUILD in shell/index.js (tools/ag2/bump-build.sh updates both).
-const SHELL_BUILD = '20261204TT22';
+const SHELL_BUILD = '20261204TT23';
 const STYLE_KEY = 'apGlass.chatStyle';
 
 function themeActive() {
@@ -55,12 +55,15 @@ function ensureOptions() {
 function applyStyle() {
     const value = Number(powerUser()?.chat_display ?? 0);
     const style = STYLES.find(s => s.value === value);
-    document.body.classList.remove(...ALL_CLASSES);
+    // Avoid removing absent classes on <body>: ST's keyboard.js rescans the document on any body class write.
+    const drop = ALL_CLASSES.filter(c => c !== style?.cls && document.body.classList.contains(c));
+    if (drop.length) document.body.classList.remove(...drop);
     if (style) {
         // SillyTavern's applyChatDisplay() ignores unknown values and may leave
         // bubble/document classes behind — clear them for our styles.
-        document.body.classList.remove(...NATIVE_CLASSES);
-        document.body.classList.add(style.cls);
+        const dropNative = NATIVE_CLASSES.filter(c => document.body.classList.contains(c));
+        if (dropNative.length) document.body.classList.remove(...dropNative);
+        if (!document.body.classList.contains(style.cls)) document.body.classList.add(style.cls);
     }
     const select = document.getElementById('chat_display');
     if (select && select.value !== String(value)) select.value = String(value);
@@ -304,7 +307,16 @@ jQuery(() => {
 
     const chat = document.getElementById('chat');
     if (chat) {
-        new MutationObserver(scheduleChatWork).observe(chat, { childList: true, subtree: true });
+        // Skip pure text-node streaming chunks from triggering full iframe/avatar scans every 80ms.
+        new MutationObserver(records => {
+            const hasEl = records.some(r => {
+                if (r.target === chat) return true;
+                for (const n of r.addedNodes) if (n.nodeType === 1 && (n.tagName === 'IFRAME' || n.tagName === 'IMG' || n.classList?.contains('TH-render') || n.classList?.contains('mes') || n.classList?.contains('avatar') || (n.childElementCount > 0 && n.querySelector?.('.TH-render iframe, .avatar img')))) return true;
+                return false;
+            });
+            if (hasEl) scheduleChatWork();
+            else scheduleJumpButton();
+        }).observe(chat, { childList: true, subtree: true });
         new MutationObserver(markNewMessage).observe(chat, { childList: true });
         chat.addEventListener('scroll', scheduleJumpButton, { passive: true });
     }
